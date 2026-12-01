@@ -828,10 +828,12 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                     @update:model-value="addPerson">
                                     <ComboboxAnchor class="w-auto">
                                         <ComboboxTrigger as-child>
+                                            <!-- aria-label replaces Reka's hardcoded "Show popup" name -->
                                             <Button
                                                 type="button"
                                                 variant="input"
-                                                class="gap-2 font-normal">
+                                                class="gap-2 font-normal"
+                                                :aria-label="label('assignments.add_person')">
                                                 <UserPlus aria-hidden="true" />
                                                 {{ label('assignments.add_person') }}
                                             </Button>
