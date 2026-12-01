@@ -12,17 +12,21 @@ import { fill } from './format';
 
 // Copy of the profitability module lives server-side (lang/en/profitability.php, 08-02) and reaches
 // the client through the shared Inertia prop `profitability.labels`; components never hard-code it.
+// The Phase 9 employee copy (`my_assignments`, `days_off`) and the member's own URLs travel in the
+// separate prop `workPlanning` (UI-D23), so `profitability` stays `{ enabled: false }` without scope.
 
 export interface LabelTree {
     [key: string]: string | LabelTree;
 }
 
-export type ProfitabilityView = 'projects' | 'clients' | 'people' | 'settings';
+export type ProfitabilityView = 'projects' | 'clients' | 'people' | 'occupancy' | 'settings';
 
 /**
  * The shared prop (ShareProfitabilityInertiaData). Without scope it is exactly `{ enabled: false }`;
  * on a project page the user may view it adds `organization_url`, `project.summary_url` and the full
- * label tree (the `money` group only with money, `admin` only for Owner/Admin).
+ * label tree (the `money` group only with money, `admin` only for Owner/Admin, `assignments` and
+ * `occupancy` only for scopes that may view occupancy), plus the project's allocations URL when the
+ * scope may edit that project's allocations (D-03).
  */
 export interface ProfitabilitySharedProps {
     enabled: boolean;
@@ -32,6 +36,7 @@ export interface ProfitabilitySharedProps {
     organization_url?: string;
     project?: {
         summary_url?: string;
+        assignments_url?: string;
     };
 }
 
@@ -43,6 +48,34 @@ export function useProfitabilityProps(): ComputedRef<ProfitabilitySharedProps> {
         const profitability = page.props.profitability;
         if (typeof profitability !== 'object' || profitability === null) return DISABLED;
         return profitability;
+    });
+}
+
+/**
+ * The shared prop of every member (ShareWorkPlanningInertiaData). Without a membership, or for a
+ * placeholder, it is exactly `{ enabled: false }`; otherwise it carries the member's own URLs on every
+ * page and, on the Dashboard and the Profitability page only, the `my_assignments` and `days_off`
+ * label groups.
+ */
+export interface WorkPlanningSharedProps {
+    enabled: boolean;
+    urls?: {
+        my_assignments?: string;
+        days_off?: string;
+    };
+    labels?: LabelTree;
+}
+
+const WORK_PLANNING_DISABLED: WorkPlanningSharedProps = { enabled: false };
+
+export function useWorkPlanningProps(): ComputedRef<WorkPlanningSharedProps> {
+    const page = usePage<{ workPlanning?: WorkPlanningSharedProps }>();
+    return computed(() => {
+        const workPlanning = page.props.workPlanning;
+        if (typeof workPlanning !== 'object' || workPlanning === null) {
+            return WORK_PLANNING_DISABLED;
+        }
+        return workPlanning;
     });
 }
 
@@ -128,6 +161,7 @@ export const VIEW_ORDER: readonly ProfitabilityView[] = [
     'projects',
     'clients',
     'people',
+    'occupancy',
     'settings',
 ];
 
