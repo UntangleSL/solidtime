@@ -524,6 +524,7 @@ checking these rules on every CI run.
 | --- | --- | --- | --- |
 | `resources/js/Pages/Dashboard.vue` | One import (`MyAssignmentsCard` from `@/profitability/MyAssignmentsCard.vue`) and one `<MyAssignmentsCard />` element between the card grid `MainContainer` and the `MainContainer` of `ThisWeekOverview`. The card renders nothing unless the shared `workPlanning` prop is enabled for the caller. | 09-15 | Take upstream's file, then re-add the import and the element before the This week container. |
 | `resources/js/Pages/ProjectShow.vue` | A second fork element: one import (`ProjectAssignmentsCard` from `@/profitability/ProjectAssignmentsCard.vue`) and one `<ProjectAssignmentsCard :project-id="projectId" />` right after the Phase 8 `<ProjectSummaryCard :project-id="projectId" />`. The card renders nothing unless the shared `profitability` prop carries the project's assignments URL. | 09-11 | Take upstream's file, re-add the Phase 8 summary card (see the Phase 8 table), then this import and element right after it. |
+| `.github/workflows/phpunit.yml` | `timeout-minutes` 10 to 20: with the fork suites (2,800+ tests) one PostgreSQL job finished its tests right at the 10-minute limit and was cancelled. | orchestrator (Phase 9) | Take upstream's file, then set `timeout-minutes: 20` on the `phpunit` job again. |
 
 ### Core files edited earlier and changed again
 

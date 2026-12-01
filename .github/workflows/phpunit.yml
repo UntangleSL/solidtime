@@ -5,7 +5,7 @@ permissions:
 jobs:
   phpunit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       matrix:
         postgres_version: [ 15, 16, 17, 18 ]
