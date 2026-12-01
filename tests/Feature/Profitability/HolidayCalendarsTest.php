@@ -213,4 +213,314 @@ class HolidayCalendarsTest extends TestCaseWithDatabase
             ]],
         ]);
     }
+
+    public function test_duplicate_calendar_name_answers_422_with_the_copy(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $madrid = $this->calendar($data->organization, 'Madrid');
+        $barcelona = $this->calendar($data->organization, 'Barcelona');
+        $this->actAs($data->user);
+
+        // Act
+        $store = $this->postCalendar($data->organization, ['name' => 'Madrid']);
+        $storeTrimmed = $this->postCalendar($data->organization, ['name' => '  Madrid  ']);
+        $rename = $this->putCalendar($data->organization, $barcelona->getKey(), ['name' => 'Madrid']);
+
+        // Assert
+        foreach ([$store, $storeTrimmed, $rename] as $response) {
+            $response->assertUnprocessable();
+            $response->assertJsonValidationErrors(['name' => 'There is already a calendar with this name.']);
+        }
+        $this->assertSame(2, HolidayCalendar::query()->where('organization_id', '=', $data->organization->getKey())->count());
+        $this->assertSame('Barcelona', $barcelona->fresh()?->name);
+        $this->assertSame('Madrid', $madrid->fresh()?->name);
+    }
+
+    public function test_same_name_in_another_organization_is_allowed(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Admin);
+        $other = $this->createUserWithRole(Role::Owner);
+        $this->calendar($other->organization, 'Madrid');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->postCalendar($data->organization, ['name' => 'Madrid']);
+
+        // Assert
+        $response->assertCreated();
+        $response->assertJsonPath('data.name', 'Madrid');
+        $this->assertSame(1, HolidayCalendar::query()->where('organization_id', '=', $data->organization->getKey())->count());
+        $this->assertSame(1, HolidayCalendar::query()->where('organization_id', '=', $other->organization->getKey())->count());
+    }
+
+    public function test_rename_keeps_holidays_and_people(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Admin);
+        $calendar = $this->calendar($data->organization, 'Madrid');
+        $holiday = $this->holiday($calendar, '2027-01-06', 'Reyes');
+        $this->link($data->ownerMember, $calendar);
+        $this->actAs($data->user);
+
+        // Act
+        $rename = $this->putCalendar($data->organization, $calendar->getKey(), ['name' => 'Madrid 2027']);
+        $sameName = $this->putCalendar($data->organization, $calendar->getKey(), ['name' => 'Madrid 2027']);
+
+        // Assert
+        $rename->assertOk();
+        $rename->assertExactJson(['data' => [
+            'id' => $calendar->getKey(),
+            'name' => 'Madrid 2027',
+            'people_count' => 1,
+            'holidays' => [
+                ['id' => $holiday->getKey(), 'date' => '2027-01-06', 'name' => 'Reyes', 'is_weekend' => false],
+            ],
+        ]]);
+        $sameName->assertOk();
+        $this->assertSame('Madrid 2027', $calendar->fresh()?->name);
+        $this->assertNotNull($holiday->fresh());
+        $this->assertSame($calendar->getKey(), MemberHolidayCalendar::query()->where('member_id', '=', $data->ownerMember->getKey())->sole()->calendar_id);
+    }
+
+    public function test_duplicate_holiday_date_answers_422_with_the_copy(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $madrid = $this->calendar($data->organization, 'Madrid');
+        $barcelona = $this->calendar($data->organization, 'Barcelona');
+        $this->holiday($madrid, '2027-01-06', 'Reyes');
+        $this->actAs($data->user);
+
+        // Act
+        $duplicate = $this->postHoliday($data->organization, $madrid->getKey(), ['date' => '2027-01-06', 'name' => 'Otro']);
+        $otherCalendar = $this->postHoliday($data->organization, $barcelona->getKey(), ['date' => '2027-01-06', 'name' => 'Reyes']);
+
+        // Assert: the same date in another calendar is fine
+        $duplicate->assertUnprocessable();
+        $duplicate->assertJsonValidationErrors(['date' => 'This calendar already has a holiday on this date.']);
+        $this->assertSame(1, CalendarHoliday::query()->where('calendar_id', '=', $madrid->getKey())->count());
+        $otherCalendar->assertCreated();
+        $this->assertSame(1, CalendarHoliday::query()->where('calendar_id', '=', $barcelona->getKey())->count());
+    }
+
+    public function test_holiday_and_calendar_input_is_validated(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Admin);
+        $calendar = $this->calendar($data->organization, 'Madrid');
+        $this->actAs($data->user);
+
+        // Act
+        $noName = $this->postCalendar($data->organization, ['name' => '']);
+        $longName = $this->postCalendar($data->organization, ['name' => str_repeat('a', 121)]);
+        $badDate = $this->postHoliday($data->organization, $calendar->getKey(), ['date' => '06/01/2027', 'name' => 'Reyes']);
+        $tooEarly = $this->postHoliday($data->organization, $calendar->getKey(), ['date' => '1999-12-31', 'name' => 'Reyes']);
+        $tooLate = $this->postHoliday($data->organization, $calendar->getKey(), ['date' => '2101-01-01', 'name' => 'Reyes']);
+        $noHolidayName = $this->postHoliday($data->organization, $calendar->getKey(), ['date' => '2027-01-06', 'name' => '']);
+        $missingCalendarId = $this->putPersonCalendar($data->organization, $data->member->getKey(), []);
+        $notUuid = $this->putPersonCalendar($data->organization, $data->member->getKey(), ['calendar_id' => 'madrid']);
+
+        // Assert
+        $noName->assertJsonValidationErrors(['name']);
+        $longName->assertJsonValidationErrors(['name']);
+        $badDate->assertJsonValidationErrors(['date']);
+        $tooEarly->assertJsonValidationErrors(['date']);
+        $tooLate->assertJsonValidationErrors(['date']);
+        $noHolidayName->assertJsonValidationErrors(['name']);
+        $missingCalendarId->assertJsonValidationErrors(['calendar_id']);
+        $notUuid->assertJsonValidationErrors(['calendar_id']);
+        $this->assertSame(1, HolidayCalendar::query()->count());
+        $this->assertSame(0, CalendarHoliday::query()->count());
+        $this->assertSame(0, MemberHolidayCalendar::query()->count());
+    }
+
+    public function test_deleting_a_calendar_unlinks_its_people(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Admin);
+        $madrid = $this->calendar($data->organization, 'Madrid');
+        $barcelona = $this->calendar($data->organization, 'Barcelona');
+        $this->holiday($madrid, '2027-01-06', 'Reyes');
+        $barcelonaHoliday = $this->holiday($barcelona, '2027-09-24', 'La Mercè');
+        $employee = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->link($employee, $madrid);
+        $this->link($data->ownerMember, $barcelona);
+        $this->actAs($data->user);
+
+        // Act
+        $delete = $this->deleteCalendar($data->organization, $madrid->getKey());
+        $list = $this->getCalendars($data->organization);
+
+        // Assert: the person who followed Madrid now has no calendar; Barcelona is untouched
+        $delete->assertNoContent();
+        $this->assertNull($madrid->fresh());
+        $this->assertSame(0, CalendarHoliday::query()->where('calendar_id', '=', $madrid->getKey())->count());
+        $this->assertSame(0, MemberHolidayCalendar::query()->where('member_id', '=', $employee->getKey())->count());
+        $this->assertNotNull($employee->fresh());
+        $this->assertNotNull($barcelonaHoliday->fresh());
+        $list->assertOk();
+        $list->assertExactJson([
+            'data' => [[
+                'id' => $barcelona->getKey(),
+                'name' => 'Barcelona',
+                'holidays_count' => 1,
+                'people_count' => 1,
+            ]],
+            'meta' => ['member_calendars' => [
+                ['member_id' => $data->ownerMember->getKey(), 'calendar_id' => $barcelona->getKey()],
+            ]],
+        ]);
+    }
+
+    public function test_deleting_a_holiday_keeps_the_calendar(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $calendar = $this->calendar($data->organization, 'Madrid');
+        $reyes = $this->holiday($calendar, '2027-01-06', 'Reyes');
+        $hispanidad = $this->holiday($calendar, '2027-10-12', 'Fiesta Nacional');
+        $this->link($data->member, $calendar);
+        $this->actAs($data->user);
+
+        // Act
+        $delete = $this->deleteHoliday($data->organization, $calendar->getKey(), $reyes->getKey());
+        $show = $this->getCalendar($data->organization, $calendar->getKey());
+
+        // Assert
+        $delete->assertNoContent();
+        $this->assertNull($reyes->fresh());
+        $this->assertNotNull($calendar->fresh());
+        $show->assertOk();
+        $show->assertExactJson(['data' => [
+            'id' => $calendar->getKey(),
+            'name' => 'Madrid',
+            'people_count' => 1,
+            'holidays' => [
+                ['id' => $hispanidad->getKey(), 'date' => '2027-10-12', 'name' => 'Fiesta Nacional', 'is_weekend' => false],
+            ],
+        ]]);
+    }
+
+    public function test_show_lists_holidays_by_date_with_the_weekend_flag(): void
+    {
+        // Arrange: stored out of date order; 2027-05-01 is a Saturday, 2027-08-15 a Sunday
+        $data = $this->createUserWithRole(Role::Admin);
+        $calendar = $this->calendar($data->organization, 'Madrid');
+        $hispanidad = $this->holiday($calendar, '2027-10-12', 'Fiesta Nacional');
+        $trabajo = $this->holiday($calendar, '2027-05-01', 'Fiesta del Trabajo');
+        $asuncion = $this->holiday($calendar, '2027-08-15', 'Asunción');
+        $reyes = $this->holiday($calendar, '2027-01-06', 'Reyes');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getCalendar($data->organization, $calendar->getKey());
+
+        // Assert
+        $response->assertOk();
+        $response->assertExactJson(['data' => [
+            'id' => $calendar->getKey(),
+            'name' => 'Madrid',
+            'people_count' => 0,
+            'holidays' => [
+                ['id' => $reyes->getKey(), 'date' => '2027-01-06', 'name' => 'Reyes', 'is_weekend' => false],
+                ['id' => $trabajo->getKey(), 'date' => '2027-05-01', 'name' => 'Fiesta del Trabajo', 'is_weekend' => true],
+                ['id' => $asuncion->getKey(), 'date' => '2027-08-15', 'name' => 'Asunción', 'is_weekend' => true],
+                ['id' => $hispanidad->getKey(), 'date' => '2027-10-12', 'name' => 'Fiesta Nacional', 'is_weekend' => false],
+            ],
+        ]]);
+    }
+
+    public function test_index_is_sorted_by_name_with_counts(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $madrid = $this->calendar($data->organization, 'Madrid');
+        $barcelona = $this->calendar($data->organization, 'barcelona');
+        $andalucia = $this->calendar($data->organization, 'Andalucía');
+        $this->holiday($madrid, '2027-01-06', 'Reyes');
+        $this->holiday($madrid, '2027-05-02', 'Comunidad de Madrid');
+        $this->holiday($andalucia, '2027-02-28', 'Día de Andalucía');
+        $first = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $second = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->link($first, $madrid);
+        $this->link($second, $madrid);
+        $this->link($data->member, $andalucia);
+        // A calendar of another organization never shows
+        $other = $this->createUserWithRole(Role::Owner);
+        $this->calendar($other->organization, 'Aragón');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getCalendars($data->organization);
+
+        // Assert: case-insensitive name order; links checked by member, not by insertion order
+        $response->assertOk();
+        $this->assertSame([
+            ['id' => $andalucia->getKey(), 'name' => 'Andalucía', 'holidays_count' => 1, 'people_count' => 1],
+            ['id' => $barcelona->getKey(), 'name' => 'barcelona', 'holidays_count' => 0, 'people_count' => 0],
+            ['id' => $madrid->getKey(), 'name' => 'Madrid', 'holidays_count' => 2, 'people_count' => 2],
+        ], $response->json('data'));
+        /** @var array<int, array{member_id: string, calendar_id: string}> $links */
+        $links = $response->json('meta.member_calendars');
+        $this->assertCount(3, $links);
+        $byMember = array_column($links, 'calendar_id', 'member_id');
+        $this->assertSame($madrid->getKey(), $byMember[$first->getKey()]);
+        $this->assertSame($madrid->getKey(), $byMember[$second->getKey()]);
+        $this->assertSame($andalucia->getKey(), $byMember[$data->member->getKey()]);
+    }
+
+    public function test_assigning_null_removes_the_person_calendar(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Admin);
+        $madrid = $this->calendar($data->organization, 'Madrid');
+        $barcelona = $this->calendar($data->organization, 'Barcelona');
+        $employee = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->link($employee, $madrid);
+        $this->link($data->ownerMember, $madrid);
+        $this->actAs($data->user);
+
+        // Act
+        $move = $this->putPersonCalendar($data->organization, $employee->getKey(), ['calendar_id' => $barcelona->getKey()]);
+        $linksAfterMove = MemberHolidayCalendar::query()->where('member_id', '=', $employee->getKey())->get();
+        $remove = $this->putPersonCalendar($data->organization, $employee->getKey(), ['calendar_id' => null]);
+        $removeAgain = $this->putPersonCalendar($data->organization, $employee->getKey(), ['calendar_id' => null]);
+
+        // Assert: moving keeps one link row; null removes it and is idempotent; the other person keeps theirs
+        $move->assertOk();
+        $this->assertCount(1, $linksAfterMove);
+        $this->assertSame($barcelona->getKey(), $linksAfterMove->first()?->calendar_id);
+        $remove->assertOk();
+        $remove->assertExactJson(['data' => ['member_id' => $employee->getKey(), 'calendar_id' => null]]);
+        $removeAgain->assertOk();
+        $this->assertSame(0, MemberHolidayCalendar::query()->where('member_id', '=', $employee->getKey())->count());
+        $this->assertSame($madrid->getKey(), MemberHolidayCalendar::query()->where('member_id', '=', $data->ownerMember->getKey())->sole()->calendar_id);
+        $this->assertNotNull($madrid->fresh());
+        $this->assertNotNull($barcelona->fresh());
+    }
+
+    public function test_assigning_a_calendar_of_another_organization_answers_422(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $own = $this->calendar($data->organization, 'Madrid');
+        $this->link($data->member, $own);
+        $other = $this->createUserWithRole(Role::Owner);
+        $foreign = $this->calendar($other->organization, 'Madrid');
+        $this->actAs($data->user);
+
+        // Act
+        $foreignCalendar = $this->putPersonCalendar($data->organization, $data->member->getKey(), ['calendar_id' => $foreign->getKey()]);
+        $unknownCalendar = $this->putPersonCalendar($data->organization, $data->member->getKey(), ['calendar_id' => '00000000-0000-4000-8000-000000000000']);
+
+        // Assert: nothing written, the person keeps their own calendar
+        $foreignCalendar->assertUnprocessable();
+        $foreignCalendar->assertJsonValidationErrors(['calendar_id']);
+        $unknownCalendar->assertUnprocessable();
+        $unknownCalendar->assertJsonValidationErrors(['calendar_id']);
+        $this->assertSame($own->getKey(), MemberHolidayCalendar::query()->where('member_id', '=', $data->member->getKey())->sole()->calendar_id);
+        $this->assertSame(0, MemberHolidayCalendar::query()->where('calendar_id', '=', $foreign->getKey())->count());
+    }
 }
