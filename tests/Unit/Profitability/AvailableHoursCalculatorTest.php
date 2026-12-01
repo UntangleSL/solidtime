@@ -93,4 +93,64 @@ class AvailableHoursCalculatorTest extends TestCase
         // Assert: 22 weekdays x 8 h
         $this->assertSame(176 * self::HOUR, $seconds);
     }
+
+    public function test_absent_dates_are_skipped_like_weekends(): void
+    {
+        // Arrange: Monday 1 to Sunday 7 March 2027; days off Monday to Wednesday, a holiday on Friday and
+        // a holiday on Saturday (never counted twice)
+        $weeks = self::weeks([['2027-01-01', 40 * self::HOUR]]);
+        $absent = ['2027-03-01' => true, '2027-03-02' => true, '2027-03-03' => true, '2027-03-05' => true, '2027-03-06' => true];
+
+        // Act
+        $seconds = AvailableHoursCalculator::availableSeconds(
+            $weeks,
+            CarbonImmutable::parse('2027-03-01', 'Europe/Madrid'),
+            CarbonImmutable::parse('2027-03-07', 'Europe/Madrid'),
+            $absent,
+        );
+
+        // Assert: only Thursday is available
+        $this->assertSame(8 * self::HOUR, $seconds);
+    }
+
+    public function test_absent_dates_keep_the_working_week_of_each_day(): void
+    {
+        // Arrange: 40 h until Wednesday 3 March 2027, 20 h from Thursday; Thursday is absent
+        $weeks = self::weeks([['2027-01-01', 40 * self::HOUR], ['2027-03-04', 20 * self::HOUR]]);
+
+        // Act
+        $seconds = AvailableHoursCalculator::availableSeconds(
+            $weeks,
+            CarbonImmutable::parse('2027-03-01', 'Europe/Madrid'),
+            CarbonImmutable::parse('2027-03-05', 'Europe/Madrid'),
+            ['2027-03-04' => true],
+        );
+
+        // Assert: 3 x 8 h + Friday 4 h
+        $this->assertSame(28 * self::HOUR, $seconds);
+    }
+
+    public function test_absent_dates_do_not_change_weeks_without_them(): void
+    {
+        // Arrange: absent dates of the week before the range
+        $absent = ['2027-03-01' => true, '2027-03-05' => true];
+
+        // Act
+        $seconds = AvailableHoursCalculator::availableSeconds(
+            self::weeks([['2027-01-01', 40 * self::HOUR]]),
+            CarbonImmutable::parse('2027-03-08', 'Europe/Madrid'),
+            CarbonImmutable::parse('2027-03-14', 'Europe/Madrid'),
+            $absent,
+        );
+        $withoutWeek = AvailableHoursCalculator::availableSeconds(
+            [],
+            CarbonImmutable::parse('2027-03-01', 'Europe/Madrid'),
+            CarbonImmutable::parse('2027-03-07', 'Europe/Madrid'),
+            $absent,
+        );
+
+        // Assert
+        $this->assertSame(40 * self::HOUR, $seconds);
+        $this->assertNull($withoutWeek);
+    }
 }
