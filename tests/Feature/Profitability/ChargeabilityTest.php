@@ -14,9 +14,14 @@ use App\Profitability\Absence\AbsenceLoader;
 use App\Profitability\Absence\AbsenceResolver;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Enums\AbsenceOverrideKind;
 use App\Profitability\Http\Controllers\PeopleViewController;
 use App\Profitability\Models\AbsenceProject;
+use App\Profitability\Models\CalendarHoliday;
+use App\Profitability\Models\HolidayCalendar;
+use App\Profitability\Models\MemberAbsenceOverride;
 use App\Profitability\Models\MemberDayOff;
+use App\Profitability\Models\MemberHolidayCalendar;
 use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\AvailabilityService;
@@ -39,6 +44,10 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(AbsenceLoader::class)]
 #[UsesClass(AbsenceResolver::class)]
 #[UsesClass(MemberDayOff::class)]
+#[UsesClass(MemberAbsenceOverride::class)]
+#[UsesClass(HolidayCalendar::class)]
+#[UsesClass(CalendarHoliday::class)]
+#[UsesClass(MemberHolidayCalendar::class)]
 #[UsesClass(ReportRange::class)]
 #[UsesClass(MemberWorkWeek::class)]
 #[UsesClass(AbsenceProject::class)]
@@ -114,6 +123,52 @@ class ChargeabilityTest extends TestCaseWithDatabase
         $dayOff->save();
 
         return $dayOff;
+    }
+
+    private function addOverride(Member $member, AbsenceOverrideKind $kind, string $startsOn, string $endsOn): MemberAbsenceOverride
+    {
+        $override = new MemberAbsenceOverride;
+        $override->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'kind' => $kind,
+            'starts_on' => $startsOn,
+            'ends_on' => $endsOn,
+        ]);
+        $override->save();
+
+        return $override;
+    }
+
+    /**
+     * A holiday calendar of the member's organization with the given dates, linked to the member.
+     *
+     * @param  list<string>  $dates
+     */
+    private function holidays(Member $member, array $dates): HolidayCalendar
+    {
+        $calendar = new HolidayCalendar;
+        $calendar->forceFill(['organization_id' => $member->organization_id, 'name' => 'Madrid 2026']);
+        $calendar->save();
+        foreach ($dates as $date) {
+            $holiday = new CalendarHoliday;
+            $holiday->forceFill([
+                'organization_id' => $member->organization_id,
+                'calendar_id' => $calendar->getKey(),
+                'date' => $date,
+                'name' => 'Holiday',
+            ]);
+            $holiday->save();
+        }
+        $link = new MemberHolidayCalendar;
+        $link->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'calendar_id' => $calendar->getKey(),
+        ]);
+        $link->save();
+
+        return $calendar;
     }
 
     private function entry(Member $member, ?Project $project, string $startUtc, int $seconds, bool $billable): TimeEntry
@@ -383,8 +438,13 @@ class ChargeabilityTest extends TestCaseWithDatabase
         $noWeek = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
         $client = Project::factory()->forOrganization($data->organization)->billable()->create();
         $absence = $this->absenceProject($data->organization);
+        // The owner has a holiday on Monday 9 November, the employee two days off on 16 and 17 November
+        $this->holidays($data->ownerMember, ['2026-11-09']);
+        $this->addDayOff($employee, '2026-11-16', '2026-11-17');
+        $this->addDayOff($noWeek, '2026-11-18', '2026-11-18');
         $this->entries($data->ownerMember, $client, 10, 10, true);
         $this->entries($employee, $client, 3, 10, true);
+        // Logged absence-project time changes neither the team absence nor the team available hours (D-08)
         $this->entry($employee, $absence, '2026-11-20 08:00:00', 8 * self::HOUR, false);
         $this->entry($noWeek, $client, '2026-11-20 08:00:00', 5 * self::HOUR, true);
         $this->entry($noWeek, null, '2026-11-21 08:00:00', 2 * self::HOUR, false);
@@ -395,19 +455,139 @@ class ChargeabilityTest extends TestCaseWithDatabase
 
         // Assert
         $response->assertOk();
-        // Owner 168 h; employee 21 x 6.4 h = 134.4 h minus 8 h absence = 126.4 h
-        $available = 168 * self::HOUR + 455040;
+        // Owner 21 x 8 h minus the holiday = 160 h; employee 21 x 6.4 h minus two days off = 19 x 6.4 h = 121.6 h
+        $available = 160 * self::HOUR + 437760;
         $response->assertJsonPath('meta.team.billable_seconds', 135 * self::HOUR);
-        $response->assertJsonPath('meta.team.absence_seconds', 8 * self::HOUR);
+        // Calendar absence: 8 h holiday plus 2 x 6.4 h days off; the person without a working week adds 0
+        $response->assertJsonPath('meta.team.absence_seconds', 8 * self::HOUR + 46080);
         $response->assertJsonPath('meta.team.internal_seconds', 2 * self::HOUR);
         $response->assertJsonPath('meta.team.available_seconds', $available);
         // The person without a working week has no denominator and stays out of the ratio
         $this->assertEqualsWithDelta(130 * self::HOUR / $available, $response->json('meta.team.chargeability'), 1e-9);
         $this->assertEqualsWithDelta(
-            (168 * self::HOUR * 75 + 455040 * 50) / $available,
+            (160 * self::HOUR * 75 + 437760 * 50) / $available,
             $response->json('meta.team.target_percent'),
             1e-9,
         );
-        $this->assertSame(455040, $this->personOf($response, $employee->getKey())['available_seconds']);
+        $employeeRow = $this->personOf($response, $employee->getKey());
+        $this->assertSame(437760, $employeeRow['available_seconds']);
+        $this->assertSame(46080, $employeeRow['absence_seconds']);
+        $ownerRow = $this->personOf($response, $data->ownerMember->getKey());
+        $this->assertSame(160 * self::HOUR, $ownerRow['available_seconds']);
+        $this->assertSame(8 * self::HOUR, $ownerRow['absence_seconds']);
+        $noWeekRow = $this->personOf($response, $noWeek->getKey());
+        $this->assertNull($noWeekRow['available_seconds']);
+        $this->assertSame(0, $noWeekRow['absence_seconds']);
+    }
+
+    public function test_holiday_on_a_weekend_changes_nothing(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 75);
+        // Saturday 7 and Sunday 8 November
+        $this->holidays($data->member, ['2026-11-07', '2026-11-08']);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert
+        $response->assertOk();
+        $person = $this->personOf($response, $data->member->getKey());
+        $this->assertSame(168 * self::HOUR, $person['available_seconds']);
+        $this->assertSame(0, $person['absence_seconds']);
+    }
+
+    public function test_works_override_on_a_holiday_keeps_the_day_available(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 75);
+        // Holidays on Monday 9 and Tuesday 10 November; the person works on the 9th
+        $this->holidays($data->member, ['2026-11-09', '2026-11-10']);
+        $this->addOverride($data->member, AbsenceOverrideKind::Works, '2026-11-09', '2026-11-09');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert: only the 10th is absent
+        $response->assertOk();
+        $person = $this->personOf($response, $data->member->getKey());
+        $this->assertSame(160 * self::HOUR, $person['available_seconds']);
+        $this->assertSame(8 * self::HOUR, $person['absence_seconds']);
+    }
+
+    public function test_extra_day_off_override_lowers_available_hours(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 75);
+        // Working the whole month (abroad): a marked day off on Thursday 19 is worked too...
+        $this->addOverride($data->member, AbsenceOverrideKind::Works, '2026-11-01', '2026-11-30');
+        $this->addDayOff($data->member, '2026-11-19', '2026-11-19');
+        // ...but the Admin's extra day off on Wednesday 18 wins over the works override (D-11)
+        $this->addOverride($data->member, AbsenceOverrideKind::DayOff, '2026-11-18', '2026-11-18');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert
+        $response->assertOk();
+        $person = $this->personOf($response, $data->member->getKey());
+        $this->assertSame(160 * self::HOUR, $person['available_seconds']);
+        $this->assertSame(8 * self::HOUR, $person['absence_seconds']);
+        $response->assertJsonPath('meta.team.absence_seconds', 8 * self::HOUR);
+    }
+
+    public function test_internal_time_still_excludes_absence_projects(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 75);
+        $internal = Project::factory()->forOrganization($data->organization)->create(['is_billable' => false]);
+        $absence = $this->absenceProject($data->organization);
+        $this->entry($data->member, $internal, '2026-11-03 08:00:00', 4 * self::HOUR, false);
+        $this->entry($data->member, null, '2026-11-04 08:00:00', 6 * self::HOUR, false);
+        // Absence-project time, billable or not, is neither internal nor billable (D-08)
+        $this->entry($data->member, $absence, '2026-11-05 08:00:00', 8 * self::HOUR, false);
+        $this->entry($data->member, $absence, '2026-11-06 08:00:00', 2 * self::HOUR, true);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert
+        $response->assertOk();
+        $person = $this->personOf($response, $data->member->getKey());
+        $this->assertSame(10 * self::HOUR, $person['internal_seconds']);
+        $this->assertSame(0, $person['billable_seconds']);
+        $this->assertSame(0, $person['absence_seconds']);
+        $this->assertSame(168 * self::HOUR, $person['available_seconds']);
+        $response->assertJsonPath('meta.team.internal_seconds', 10 * self::HOUR);
+    }
+
+    public function test_placeholder_with_only_absence_project_time_is_still_listed(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $placeholder = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        $absence = $this->absenceProject($data->organization);
+        $this->entry($placeholder, $absence, '2026-11-10 08:00:00', 3 * self::HOUR, false);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert: the logged time keeps the placeholder listed, but counts nowhere
+        $response->assertOk();
+        $person = $this->personOf($response, $placeholder->getKey());
+        $this->assertTrue($person['is_placeholder']);
+        $this->assertSame(0, $person['billable_seconds']);
+        $this->assertSame(0, $person['internal_seconds']);
+        $this->assertSame(0, $person['absence_seconds']);
+        $this->assertNull($person['available_seconds']);
     }
 }
