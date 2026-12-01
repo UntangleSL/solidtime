@@ -122,12 +122,12 @@ Added 2026-11-27 (owner merged it into Phase 8).
 
 Defined 2026-12-01 (Phase 9 discussion, owner).
 
-- [ ] **PEOP-01**: A project manager of a project (or Owner/Admin) assigns organization members to the project with planned hours per calendar month; the month's assigned total is compared with the project's monthly plan and a mismatch is shown as a warning
-- [ ] **PEOP-02**: An assignment that would put a person's total assigned hours for a month above their available hours for that month is rejected, stating the free hours; months that become over-allocated later are flagged, not changed
-- [ ] **PEOP-03**: An Admin creates holiday calendars (named dates) and assigns one to each person; each person marks their own days off without approval and Admin can edit anyone's
-- [ ] **PEOP-04**: A person's absent days are the holidays of their calendar plus their days off, minus per-person overrides that make a day a working day; available hours = working-week hours on weekdays minus absent days, and chargeability uses this instead of time logged on absence projects
-- [ ] **PEOP-05**: An "Occupancy" tab on the Profitability page shows, per person and month, available, assigned, logged and free/over hours (hours only); Owner/Admin and all project managers see every person
-- [ ] **PEOP-06**: An employee sees on their Dashboard, per project assigned to them this month, assigned, logged and remaining hours, and can manage their days off
+- [x] **PEOP-01**: A project manager of a project (or Owner/Admin) assigns organization members to the project with planned hours per calendar month; the month's assigned total is compared with the project's monthly plan and a mismatch is shown as a warning
+- [x] **PEOP-02**: An assignment that would put a person's total assigned hours for a month above their available hours for that month is rejected, stating the free hours; months that become over-allocated later are flagged, not changed
+- [x] **PEOP-03**: An Admin creates holiday calendars (named dates) and assigns one to each person; each person marks their own days off without approval and Admin can edit anyone's
+- [x] **PEOP-04**: A person's absent days are the holidays of their calendar plus their days off, minus per-person overrides that make a day a working day; available hours = working-week hours on weekdays minus absent days, and chargeability uses this instead of time logged on absence projects
+- [x] **PEOP-05**: An "Occupancy" tab on the Profitability page shows, per person and month, available, assigned, logged and free/over hours (hours only); Owner/Admin and all project managers see every person
+- [x] **PEOP-06**: An employee sees on their Dashboard, per project assigned to them this month, assigned, logged and remaining hours, and can manage their days off
 
 ## v2 Requirements
 
@@ -223,12 +223,12 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 | CHRG-01 | Phase 8 | Complete |
 | CHRG-02 | Phase 8 | Complete |
 | CHRG-03 | Phase 8 | Complete |
-| PEOP-01 | Phase 9 | Pending |
-| PEOP-02 | Phase 9 | Pending |
-| PEOP-03 | Phase 9 | Pending |
-| PEOP-04 | Phase 9 | Pending |
-| PEOP-05 | Phase 9 | Pending |
-| PEOP-06 | Phase 9 | Pending |
+| PEOP-01 | Phase 9 | Complete |
+| PEOP-02 | Phase 9 | Complete |
+| PEOP-03 | Phase 9 | Complete |
+| PEOP-04 | Phase 9 | Complete |
+| PEOP-05 | Phase 9 | Complete |
+| PEOP-06 | Phase 9 | Complete |
 
 **Coverage:**
 - v1 requirements: 45 total
