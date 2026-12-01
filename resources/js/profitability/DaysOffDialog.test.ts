@@ -4,6 +4,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
 import DatePicker from '@/packages/ui/src/Input/DatePicker.vue';
+import { Select } from '@/packages/ui/src/select';
 import DaysOffDialog from './DaysOffDialog.vue';
 import { pickerDate } from './settingsApi';
 
@@ -413,5 +414,242 @@ describe('DaysOffDialog, holidays, Admin decisions and notices', () => {
         expect(byTestId('profitability-days-off-notice-line')).toHaveLength(1);
         await click('profitability-days-off-add');
         expect(byTestId('profitability-days-off-notice')).toHaveLength(0);
+    });
+});
+
+const adminDaysOffLabels = {
+    overrides_legend: 'Overrides',
+    overrides_helper:
+        'Use overrides to change one person’s calendar for a few days without changing their assigned calendar.',
+    type: 'Type',
+    type_works: 'Works these days',
+    type_day_off: 'Extra days off',
+    note: 'Note (optional)',
+    note_placeholder: 'For example: abroad in Mexico',
+    add_override: 'Add override',
+    overrides_empty: 'No overrides.',
+    remove_override_aria: 'Remove override :range',
+    toasts: { override_added: 'Override added.', override_removed: 'Override removed.' },
+};
+
+const PERSON_URL = `${ORG_URL}/settings/people/m-7`;
+
+function adminPayload() {
+    const payload = selfPayload({
+        holidays: [{ date: '2027-01-01', name: 'New Year', works: true }],
+    });
+    delete (payload.data as Record<string, unknown>).admin_days_off;
+    return payload;
+}
+
+function routeAdminGets(overrides: unknown[]) {
+    axiosGet.mockImplementation(async (url: string) =>
+        url.startsWith(`${PERSON_URL}/overrides`)
+            ? { data: { data: overrides, meta: { year: 2027 } } }
+            : { data: adminPayload() }
+    );
+}
+
+const OVERRIDE_ROWS = [
+    {
+        id: 'o-2',
+        kind: 'day_off',
+        starts_on: '2027-09-16',
+        ends_on: '2027-09-16',
+        note: 'abroad in Mexico',
+    },
+    { id: 'o-1', kind: 'works', starts_on: '2027-01-01', ends_on: '2027-01-06', note: null },
+];
+
+function adminProfitabilityProps() {
+    return {
+        enabled: true,
+        views: ['settings'],
+        organization_url: ORG_URL,
+        labels: { admin: { days_off: adminDaysOffLabels } },
+    };
+}
+
+function mountAdmin() {
+    return mountDialog({ show: true, mode: 'admin', memberId: 'm-7', memberName: 'Ana' });
+}
+
+describe('DaysOffDialog, admin mode', () => {
+    beforeEach(() => {
+        pageProps.profitability = adminProfitabilityProps();
+        routeAdminGets(OVERRIDE_ROWS);
+    });
+
+    it('shows the person’s name, their days off from the settings URL and the admin helper', async () => {
+        mountAdmin();
+        await flushPromises();
+        expect(axiosGet).toHaveBeenCalledWith(`${PERSON_URL}/days-off`);
+        expect(axiosGet).toHaveBeenCalledWith(`${PERSON_URL}/overrides`);
+        expect(axiosGet).not.toHaveBeenCalledWith(SELF_URL);
+        expect(document.body.textContent).toContain('Ana: days off and overrides');
+        expect(document.body.textContent).toContain(daysOffLabels.helper_admin);
+        expect(document.body.textContent).not.toContain(daysOffLabels.helper_self);
+        expect(rowTexts()).toHaveLength(2);
+        expect(byTestId('profitability-days-off-admin-badge')).toHaveLength(0);
+    });
+
+    it('lists the overrides ascending with type, range and note, and the add row', async () => {
+        mountAdmin();
+        await flushPromises();
+        expect(byTestId('profitability-days-off-overrides')).toHaveLength(1);
+        expect(document.body.textContent).toContain('Overrides');
+        expect(document.body.textContent).toContain(adminDaysOffLabels.overrides_helper);
+        const rows = byTestId('profitability-override-row');
+        expect(rows).toHaveLength(2);
+        expect(rows[0]?.textContent).toContain('Works these days');
+        expect(rows[0]?.textContent).toContain('Fri 1 Jan – Wed 6 Jan 2027');
+        expect(rows[1]?.textContent).toContain('Extra days off');
+        expect(rows[1]?.textContent).toContain('Thu 16 Sep 2027');
+        expect(one('profitability-override-note-text').textContent).toContain('abroad in Mexico');
+        expect(byTestId('profitability-override-add')).toHaveLength(1);
+        const note = one('profitability-override-note');
+        expect(note.getAttribute('placeholder')).toBe('For example: abroad in Mexico');
+        expect(note.getAttribute('maxlength')).toBe('120');
+    });
+
+    it('uses the admin tooltip for a holiday the person works', async () => {
+        mountAdmin();
+        await flushPromises();
+        const trigger = one('profitability-days-off-working-day');
+        trigger.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        trigger.focus();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await flushPromises();
+        expect(one('profitability-days-off-working-day-tooltip').textContent).toContain(
+            daysOffLabels.working_day_tooltip_admin
+        );
+    });
+
+    it('adds an override with its kind, dates and note, toasts and shows the notice there', async () => {
+        axiosPost.mockResolvedValueOnce({
+            status: 201,
+            data: {
+                data: {
+                    id: 'o-3',
+                    kind: 'day_off',
+                    starts_on: '2027-03-01',
+                    ends_on: '2027-03-02',
+                    note: 'abroad in Mexico',
+                },
+                meta: {
+                    over_allocated: [
+                        {
+                            month: '2027-03-01',
+                            assigned_seconds: 576000,
+                            available_seconds: 504000,
+                        },
+                    ],
+                },
+            },
+        });
+        const dialog = mountAdmin();
+        await flushPromises();
+        dialog.findAllComponents(Select)[1]?.vm.$emit('update:modelValue', 'day_off');
+        const pickers = dialog.findAllComponents(DatePicker);
+        // Days off From/To come first, then the override From/To.
+        pickers[2]?.vm.$emit('update:modelValue', '2027-03-01T12:00:00Z');
+        await flushPromises();
+        pickers[3]?.vm.$emit('update:modelValue', '2027-03-02T12:00:00Z');
+        const note = one('profitability-override-note') as HTMLInputElement;
+        note.value = '  abroad in Mexico ';
+        note.dispatchEvent(new Event('input'));
+        await flushPromises();
+        await click('profitability-override-add');
+
+        expect(axiosPost).toHaveBeenCalledWith(`${PERSON_URL}/overrides`, {
+            kind: 'day_off',
+            starts_on: '2027-03-01',
+            ends_on: '2027-03-02',
+            note: 'abroad in Mexico',
+        });
+        expect(addNotification).toHaveBeenCalledWith('success', 'Override added.');
+        expect(byTestId('profitability-override-notice-line')[0]?.textContent).toContain(
+            'Mar 2027 is now over-allocated: 160 h assigned, 140 h available.'
+        );
+        expect(byTestId('profitability-days-off-notice')).toHaveLength(0);
+    });
+
+    it('sends a works override without a note as null', async () => {
+        mountAdmin();
+        await flushPromises();
+        await click('profitability-override-add');
+        expect(axiosPost).toHaveBeenCalledWith(`${PERSON_URL}/overrides`, {
+            kind: 'works',
+            starts_on: '2027-02-15',
+            ends_on: '2027-02-15',
+            note: null,
+        });
+    });
+
+    it('shows an override 422 under its own add row', async () => {
+        const message = 'These days are already marked.';
+        axiosPost.mockRejectedValueOnce({
+            response: { status: 422, data: { message, errors: { starts_on: [message] } } },
+        });
+        mountAdmin();
+        await flushPromises();
+        await click('profitability-override-add');
+        expect(one('profitability-override-add-error').textContent).toContain(message);
+        expect(byTestId('profitability-days-off-add-error')).toHaveLength(0);
+    });
+
+    it('adds the person’s days off to the settings URL', async () => {
+        mountAdmin();
+        await flushPromises();
+        await click('profitability-days-off-add');
+        expect(axiosPost).toHaveBeenCalledWith(`${PERSON_URL}/days-off`, {
+            starts_on: '2027-02-15',
+            ends_on: '2027-02-15',
+        });
+    });
+
+    it('removes an override without confirmation', async () => {
+        mountAdmin();
+        await flushPromises();
+        const button = byTestId('profitability-override-remove')[1];
+        expect(button?.getAttribute('aria-label')).toBe('Remove override Thu 16 Sep 2027');
+        await click('profitability-override-remove', 1);
+        expect(axiosDelete).toHaveBeenCalledWith(`${PERSON_URL}/overrides/o-2`);
+        expect(addNotification).toHaveBeenCalledWith('success', 'Override removed.');
+    });
+
+    it('shows the empty overrides line', async () => {
+        routeAdminGets([]);
+        mountAdmin();
+        await flushPromises();
+        expect(one('profitability-overrides-empty').textContent).toContain('No overrides.');
+    });
+});
+
+describe('DaysOffDialog, self mode never shows overrides', () => {
+    it('renders no Overrides fieldset, no override request and no note, even for Owner/Admin', async () => {
+        pageProps.profitability = adminProfitabilityProps();
+        axiosGet.mockResolvedValue({
+            data: selfPayload({
+                admin_days_off: [
+                    {
+                        starts_on: '2027-05-03',
+                        ends_on: '2027-05-04',
+                        working_days: 2,
+                        note: 'secret note',
+                    },
+                ],
+            }),
+        });
+        mountDialog({ show: true, mode: 'self', memberId: 'm-7', memberName: 'Ana' });
+        await flushPromises();
+        expect(byTestId('profitability-days-off-overrides')).toHaveLength(0);
+        expect(byTestId('profitability-override-add')).toHaveLength(0);
+        expect(document.body.textContent).not.toContain('Overrides');
+        expect(document.body.textContent).not.toContain('secret note');
+        expect(axiosGet).toHaveBeenCalledTimes(1);
+        expect(axiosGet).toHaveBeenCalledWith(SELF_URL);
+        expect(document.body.textContent).toContain('My days off');
+        expect(byTestId('profitability-days-off-admin-badge')).toHaveLength(1);
     });
 });
