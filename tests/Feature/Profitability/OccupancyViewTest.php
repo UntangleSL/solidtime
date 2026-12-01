@@ -1,0 +1,642 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Profitability;
+
+use App\Enums\Role;
+use App\Models\Client;
+use App\Models\Member;
+use App\Models\Organization;
+use App\Models\Project;
+use App\Models\TimeEntry;
+use App\Models\User;
+use App\Profitability\Absence\AbsenceLoader;
+use App\Profitability\Absence\AbsenceResolver;
+use App\Profitability\Access\AccessScope;
+use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Allocation\AllocationTotalsQuery;
+use App\Profitability\Http\Controllers\OccupancyViewController;
+use App\Profitability\Models\AbsenceProject;
+use App\Profitability\Models\CalendarHoliday;
+use App\Profitability\Models\ClientAccountManager;
+use App\Profitability\Models\HolidayCalendar;
+use App\Profitability\Models\MemberHolidayCalendar;
+use App\Profitability\Models\MemberWorkWeek;
+use App\Profitability\Models\ProjectAllocation;
+use App\Profitability\Models\ProjectManager;
+use App\Profitability\ProfitabilityServiceProvider;
+use App\Profitability\Reporting\AvailabilityService;
+use App\Profitability\Reporting\AvailableHoursCalculator;
+use App\Profitability\Reporting\ConsumptionQuery;
+use App\Profitability\Reporting\LoggedHoursQuery;
+use App\Profitability\Reporting\OccupancyService;
+use Illuminate\Support\Carbon;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\UsesClass;
+use Tests\TestCaseWithDatabase;
+
+/**
+ * The Occupancy view (PEOP-05, D-09): per person and month, available hours from the one availability
+ * pipeline, assigned hours on every project and logged work time (absence projects excluded, D-14/A7),
+ * for Owner, Admin and every project manager. Hours only, never a project name (UI-D18).
+ */
+#[CoversClass(OccupancyViewController::class)]
+#[CoversClass(OccupancyService::class)]
+#[CoversClass(LoggedHoursQuery::class)]
+#[UsesClass(AvailabilityService::class)]
+#[UsesClass(AllocationTotalsQuery::class)]
+#[UsesClass(AvailableHoursCalculator::class)]
+#[UsesClass(AbsenceLoader::class)]
+#[UsesClass(AbsenceResolver::class)]
+#[UsesClass(HolidayCalendar::class)]
+#[UsesClass(CalendarHoliday::class)]
+#[UsesClass(MemberHolidayCalendar::class)]
+#[UsesClass(MemberWorkWeek::class)]
+#[UsesClass(ProjectAllocation::class)]
+#[UsesClass(AbsenceProject::class)]
+#[UsesClass(ProjectManager::class)]
+#[UsesClass(ClientAccountManager::class)]
+#[UsesClass(ProfitabilityAccess::class)]
+#[UsesClass(AccessScope::class)]
+#[UsesClass(ConsumptionQuery::class)]
+#[UsesClass(ProfitabilityServiceProvider::class)]
+class OccupancyViewTest extends TestCaseWithDatabase
+{
+    private const int HOUR = 3600;
+
+    private const string MONEY_KEY = '/(amount|cost|margin|revenue|cents|rate)/i';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Wednesday 10 March 2027, 11:00 in Madrid: the current month is March 2027 (23 weekdays)
+        Carbon::setTestNow('2027-03-10 10:00:00');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    /**
+     * createUserWithRole associates the current organization of a non-owner without saving it.
+     */
+    private function actAs(User $user): void
+    {
+        $user->save();
+        $this->actingAs($user);
+    }
+
+    private function getOccupancy(Organization $organization, ?string $from = null): TestResponse
+    {
+        $parameters = ['organization' => $organization->getKey()];
+        if ($from !== null) {
+            $parameters['from'] = $from;
+        }
+
+        return $this->getJson(route('profitability.views.occupancy', $parameters, false));
+    }
+
+    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours): MemberWorkWeek
+    {
+        return MemberWorkWeek::query()->create([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'effective_from' => $effectiveFrom,
+            'weekly_seconds' => $weeklyHours * self::HOUR,
+            'chargeability_target_percent' => 75,
+        ]);
+    }
+
+    private function allocate(Member $member, Project $project, string $month, int $hours): ProjectAllocation
+    {
+        $allocation = new ProjectAllocation([
+            'project_id' => $project->getKey(),
+            'member_id' => $member->getKey(),
+            'month' => $month,
+            'planned_seconds' => $hours * self::HOUR,
+        ]);
+        $allocation->forceFill(['organization_id' => $project->organization_id])->save();
+
+        return $allocation;
+    }
+
+    /**
+     * A holiday calendar of the member's organization with the given dates, linked to the member.
+     *
+     * @param  list<string>  $dates
+     */
+    private function holidays(Member $member, array $dates, string $name = 'Madrid'): HolidayCalendar
+    {
+        $calendar = new HolidayCalendar;
+        $calendar->forceFill(['organization_id' => $member->organization_id, 'name' => $name]);
+        $calendar->save();
+        foreach ($dates as $date) {
+            $holiday = new CalendarHoliday;
+            $holiday->forceFill([
+                'organization_id' => $member->organization_id,
+                'calendar_id' => $calendar->getKey(),
+                'date' => $date,
+                'name' => 'Holiday',
+            ]);
+            $holiday->save();
+        }
+        $link = new MemberHolidayCalendar;
+        $link->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'calendar_id' => $calendar->getKey(),
+        ]);
+        $link->save();
+
+        return $calendar;
+    }
+
+    private function entry(Member $member, ?Project $project, string $startUtc, int $seconds): TimeEntry
+    {
+        return TimeEntry::factory()
+            ->forMember($member)
+            ->forProject($project)
+            ->startWithDuration(Carbon::parse($startUtc, 'UTC'), $seconds)
+            ->create(['description' => '', 'billable' => false]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function personOf(TestResponse $response, string $memberId): array
+    {
+        /** @var array<int, array<string, mixed>> $rows */
+        $rows = $response->json('data');
+        foreach ($rows as $row) {
+            if ($row['member_id'] === $memberId) {
+                return $row;
+            }
+        }
+        $this->fail('Member '.$memberId.' is not in the occupancy view');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function monthOf(TestResponse $response, string $memberId, string $month): array
+    {
+        /** @var array<int, array<string, mixed>> $months */
+        $months = $this->personOf($response, $memberId)['months'];
+        foreach ($months as $row) {
+            if ($row['month'] === $month) {
+                return $row;
+            }
+        }
+        $this->fail('Month '.$month.' is not in the occupancy row');
+    }
+
+    private function assignProjectManager(Project $project, Member $member): void
+    {
+        $assignment = new ProjectManager(['project_id' => $project->getKey(), 'member_id' => $member->getKey()]);
+        $assignment->organization_id = $project->organization_id;
+        $assignment->save();
+    }
+
+    private function assignAccountManager(Client $client, Member $member): void
+    {
+        $assignment = new ClientAccountManager(['client_id' => $client->getKey(), 'member_id' => $member->getKey()]);
+        $assignment->organization_id = $client->organization_id;
+        $assignment->save();
+    }
+
+    private function absenceProject(Organization $organization): Project
+    {
+        $project = Project::factory()->forOrganization($organization)->create(['is_billable' => false]);
+        $marker = new AbsenceProject(['project_id' => $project->getKey()]);
+        $marker->forceFill(['organization_id' => $organization->getKey()])->save();
+
+        return $project;
+    }
+
+    /**
+     * The listed member ids, sorted (PostgreSQL orders uuids, never rely on insertion order).
+     *
+     * @return list<string>
+     */
+    private function memberIdsOf(TestResponse $response): array
+    {
+        /** @var array<int, array<string, mixed>> $rows */
+        $rows = $response->json('data');
+
+        return $this->sorted(array_map(fn (array $row): string => (string) $row['member_id'], $rows));
+    }
+
+    /**
+     * @param  array<int, string>  $ids
+     * @return list<string>
+     */
+    private function sorted(array $ids): array
+    {
+        $ids = array_values($ids);
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * Fails when any key at any depth of the JSON matches the pattern: money must be absent, not null.
+     *
+     * @param  array<array-key, mixed>  $json
+     */
+    private function assertNoKeyMatches(array $json, string $pattern, string $path = ''): void
+    {
+        foreach ($json as $key => $value) {
+            $keyPath = $path === '' ? (string) $key : $path.'.'.$key;
+            $this->assertDoesNotMatchRegularExpression($pattern, (string) $key, 'Forbidden key at '.$keyPath);
+            if (is_array($value)) {
+                $this->assertNoKeyMatches($value, $pattern, $keyPath);
+            }
+        }
+    }
+
+    public function test_owner_reads_six_months_of_available_assigned_and_logged(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        // Friday 19 March 2027 is a holiday of the owner's calendar
+        $this->holidays($data->member, ['2027-03-19']);
+        $first = Project::factory()->forOrganization($data->organization)->create();
+        $second = Project::factory()->forOrganization($data->organization)->create();
+        $this->allocate($data->member, $first, '2027-03-01', 60);
+        $this->allocate($data->member, $second, '2027-03-01', 20);
+        $this->entry($data->member, $first, '2027-03-02 08:00:00', 6 * self::HOUR);
+        $this->entry($data->member, $second, '2027-03-03 08:00:00', 4 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert
+        $response->assertOk();
+        $response->assertJsonPath('meta.from', '2027-03');
+        $response->assertJsonPath('meta.months', ['2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01', '2027-08-01']);
+        $response->assertJsonPath('meta.current_month', '2027-03-01');
+        $response->assertJsonPath('meta.today', '2027-03-10');
+        $person = $this->personOf($response, $data->member->getKey());
+        $this->assertSame(['member_id', 'name', 'is_placeholder', 'months'], array_keys($person));
+        $this->assertFalse($person['is_placeholder']);
+        $this->assertCount(6, $person['months']);
+        $march = $this->monthOf($response, $data->member->getKey(), '2027-03-01');
+        // 23 weekdays x 8 h minus the holiday = 176 h
+        $this->assertSame([
+            'month' => '2027-03-01',
+            'available_seconds' => 176 * self::HOUR,
+            'assigned_seconds' => 80 * self::HOUR,
+            'logged_seconds' => 10 * self::HOUR,
+        ], $march);
+        $may = $this->monthOf($response, $data->member->getKey(), '2027-05-01');
+        $this->assertSame(0, $may['assigned_seconds']);
+        $this->assertNull($may['logged_seconds']);
+        $this->assertIsInt($may['available_seconds']);
+    }
+
+    public function test_project_manager_sees_every_person(): void
+    {
+        // Arrange: an employee who manages one project, the owner, a colleague and a core manager
+        $data = $this->createUserWithRole(Role::Employee);
+        $managed = Project::factory()->forOrganization($data->organization)->create();
+        $this->assignProjectManager($managed, $data->member);
+        $colleague = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $other = Member::factory()->forOrganization($data->organization)->role(Role::Manager)->create();
+        $this->workWeek($colleague, '2027-01-01', 40);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert: everybody, not only the people of the managed project (D-09)
+        $response->assertOk();
+        $this->assertSame($this->sorted([
+            $data->ownerMember->getKey(),
+            $data->member->getKey(),
+            $colleague->getKey(),
+            $other->getKey(),
+        ]), $this->memberIdsOf($response));
+        $this->assertSame(184 * self::HOUR, $this->monthOf($response, $colleague->getKey(), '2027-03-01')['available_seconds']);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function otherScopes(): array
+    {
+        return [
+            'account manager who manages no project' => ['account_manager'],
+            'core manager' => ['core_manager'],
+            'employee' => ['employee'],
+            'placeholder member' => ['placeholder'],
+            'owner of another organization' => ['other_organization'],
+        ];
+    }
+
+    #[DataProvider('otherScopes')]
+    public function test_other_scopes_get_404(string $scope): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole($scope === 'core_manager' ? Role::Manager : Role::Employee);
+        $caller = $data->user;
+        if ($scope === 'account_manager') {
+            $client = Client::factory()->forOrganization($data->organization)->create();
+            Project::factory()->forOrganization($data->organization)->forClient($client)->create();
+            $this->assignAccountManager($client, $data->member);
+        }
+        if ($scope === 'placeholder') {
+            // A project manager row written before the member became a placeholder grants nothing
+            $this->assignProjectManager(Project::factory()->forOrganization($data->organization)->create(), $data->member);
+            $data->member->role = Role::Placeholder->value;
+            $data->member->save();
+        }
+        if ($scope === 'other_organization') {
+            $caller = $this->createUserWithRole(Role::Owner)->user;
+        }
+        $this->actAs($caller);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert
+        $response->assertNotFound();
+        $this->assertArrayNotHasKey('data', $response->json());
+    }
+
+    public function test_future_months_have_null_logged_seconds(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->entry($data->member, $project, '2027-03-02 08:00:00', 2 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act: February to July 2027, today is 10 March
+        $response = $this->getOccupancy($data->organization, '2027-02');
+
+        // Assert: past and current months carry a number (0 when nothing was logged), later months null
+        $response->assertOk();
+        $response->assertJsonPath('meta.from', '2027-02');
+        $memberId = $data->member->getKey();
+        $this->assertSame(0, $this->monthOf($response, $memberId, '2027-02-01')['logged_seconds']);
+        $this->assertSame(2 * self::HOUR, $this->monthOf($response, $memberId, '2027-03-01')['logged_seconds']);
+        foreach (['2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01'] as $month) {
+            $this->assertNull($this->monthOf($response, $memberId, $month)['logged_seconds'], $month);
+        }
+    }
+
+    public function test_logged_excludes_absence_projects_breaks_and_time_without_project(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $vacaciones = $this->absenceProject($data->organization);
+        $this->entry($data->member, $project, '2027-03-01 08:00:00', 5 * self::HOUR);
+        $this->entry($data->member, $vacaciones, '2027-03-02 08:00:00', 8 * self::HOUR);
+        $this->entry($data->member, null, '2027-03-03 08:00:00', 2 * self::HOUR);
+        // A break never counts, even when it carries a project
+        TimeEntry::factory()->forMember($data->member)->isBreak()->forProject($project)
+            ->startWithDuration(Carbon::parse('2027-03-04 12:00:00', 'UTC'), self::HOUR)
+            ->create(['description' => '']);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert: only the 5 h of work on a project count (D-14, A7)
+        $response->assertOk();
+        $this->assertSame(5 * self::HOUR, $this->monthOf($response, $data->member->getKey(), '2027-03-01')['logged_seconds']);
+    }
+
+    public function test_logged_month_follows_madrid_time(): void
+    {
+        // Arrange: today is 10 April 2027, so March and April both carry logged hours
+        Carbon::setTestNow('2027-04-10 10:00:00');
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        // 23:30 on 31 March in Madrid (CEST, UTC+2): March
+        $this->entry($data->member, $project, '2027-03-31 21:30:00', self::HOUR);
+        // 00:30 on 1 April in Madrid: April, although it is still 31 March in UTC
+        $this->entry($data->member, $project, '2027-03-31 22:30:00', 2 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, '2027-03');
+
+        // Assert
+        $response->assertOk();
+        $response->assertJsonPath('meta.current_month', '2027-04-01');
+        $memberId = $data->member->getKey();
+        $this->assertSame(self::HOUR, $this->monthOf($response, $memberId, '2027-03-01')['logged_seconds']);
+        $this->assertSame(2 * self::HOUR, $this->monthOf($response, $memberId, '2027-04-01')['logged_seconds']);
+    }
+
+    public function test_running_entry_counts_up_to_now(): void
+    {
+        // Arrange: started at 07:00 UTC, still running at 10:00 UTC
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        TimeEntry::factory()->forMember($data->member)->forProject($project)
+            ->start(Carbon::parse('2027-03-10 07:00:00', 'UTC'))
+            ->active()
+            ->create(['description' => '', 'billable' => false]);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame(3 * self::HOUR, $this->monthOf($response, $data->member->getKey(), '2027-03-01')['logged_seconds']);
+    }
+
+    public function test_placeholder_listed_only_with_an_allocation_or_time(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $withAllocation = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        $withTime = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        $outsideWindow = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        $idle = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        $this->allocate($withAllocation, $project, '2027-06-01', 10);
+        $this->entry($withTime, $project, '2027-03-02 08:00:00', 3 * self::HOUR);
+        // February is before the window (March to August)
+        $this->allocate($outsideWindow, $project, '2027-02-01', 10);
+        $this->entry($outsideWindow, $project, '2027-02-15 08:00:00', 3 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame($this->sorted([
+            $data->member->getKey(),
+            $withAllocation->getKey(),
+            $withTime->getKey(),
+        ]), $this->memberIdsOf($response));
+        $this->assertNotContains($idle->getKey(), $this->memberIdsOf($response));
+        $this->assertTrue($this->personOf($response, $withAllocation->getKey())['is_placeholder']);
+        $this->assertSame(10 * self::HOUR, $this->monthOf($response, $withAllocation->getKey(), '2027-06-01')['assigned_seconds']);
+        $this->assertSame(3 * self::HOUR, $this->monthOf($response, $withTime->getKey(), '2027-03-01')['logged_seconds']);
+    }
+
+    public function test_member_without_working_week_has_null_available(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $noWeek = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $startsInMay = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->workWeek($startsInMay, '2027-05-01', 40);
+        $this->allocate($noWeek, $project, '2027-03-01', 10);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert: null means "no working week", never 0 (D-12)
+        $response->assertOk();
+        $march = $this->monthOf($response, $noWeek->getKey(), '2027-03-01');
+        $this->assertNull($march['available_seconds']);
+        $this->assertSame(10 * self::HOUR, $march['assigned_seconds']);
+        $this->assertNull($this->monthOf($response, $startsInMay->getKey(), '2027-03-01')['available_seconds']);
+        $this->assertNull($this->monthOf($response, $startsInMay->getKey(), '2027-04-01')['available_seconds']);
+        // May 2027: 21 weekdays x 8 h
+        $this->assertSame(168 * self::HOUR, $this->monthOf($response, $startsInMay->getKey(), '2027-05-01')['available_seconds']);
+        // Nobody has a working week in March: nothing available, nobody counted as over
+        $response->assertJsonPath('meta.kpi.available_seconds', 0);
+        $response->assertJsonPath('meta.kpi.assigned_seconds', 10 * self::HOUR);
+        $response->assertJsonPath('meta.kpi.over_count', 0);
+    }
+
+    public function test_kpi_for_the_first_month(): void
+    {
+        // Arrange: two people with a 40 h week (184 h in March); the owner is 16 h over, the employee has
+        // 84 h free; a third person without a working week adds assigned hours only
+        $data = $this->createUserWithRole(Role::Owner);
+        $employee = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $noWeek = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->workWeek($employee, '2027-01-01', 40);
+        $first = Project::factory()->forOrganization($data->organization)->create();
+        $second = Project::factory()->forOrganization($data->organization)->create();
+        $this->allocate($data->member, $first, '2027-03-01', 120);
+        $this->allocate($data->member, $second, '2027-03-01', 80);
+        $this->allocate($employee, $first, '2027-03-01', 100);
+        $this->allocate($noWeek, $second, '2027-03-01', 10);
+        // April allocations never reach the KPIs of the first month
+        $this->allocate($employee, $first, '2027-04-01', 500);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert: the over-allocated owner does not hide the employee's free hours
+        $response->assertOk();
+        $response->assertJsonPath('meta.kpi', [
+            'available_seconds' => 368 * self::HOUR,
+            'assigned_seconds' => 310 * self::HOUR,
+            'free_seconds' => 84 * self::HOUR,
+            'over_count' => 1,
+        ]);
+    }
+
+    public function test_from_parameter_falls_back_to_the_current_month(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->actAs($data->user);
+
+        // Act + Assert: malformed or out-of-range values give the current month
+        foreach (['garbage', '2027-13', '2027-00', '1999-12', '2101-01', '2027-3', '2027-03-01'] as $from) {
+            $response = $this->getOccupancy($data->organization, $from);
+            $response->assertOk();
+            $this->assertSame('2027-03', $response->json('meta.from'), $from);
+            $this->assertSame('2027-03-01', $response->json('meta.months.0'), $from);
+        }
+
+        // Act + Assert: a valid month, crossing the year boundary
+        $response = $this->getOccupancy($data->organization, '2027-10');
+        $response->assertOk();
+        $response->assertJsonPath('meta.from', '2027-10');
+        $response->assertJsonPath('meta.months', ['2027-10-01', '2027-11-01', '2027-12-01', '2028-01-01', '2028-02-01', '2028-03-01']);
+        $response->assertJsonPath('meta.current_month', '2027-03-01');
+    }
+
+    public function test_payload_has_no_money_key_and_no_project_name(): void
+    {
+        // Arrange: a project manager reads occupancy; a colleague is allocated to a project the manager
+        // does not manage
+        $data = $this->createUserWithRole(Role::Employee);
+        $managed = Project::factory()->forOrganization($data->organization)->create(['name' => 'Managed Website']);
+        $this->assignProjectManager($managed, $data->member);
+        $secret = Project::factory()->forOrganization($data->organization)->billable()->create(['name' => 'Confidential Rebrand']);
+        $colleague = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->workWeek($colleague, '2027-01-01', 40);
+        $this->allocate($colleague, $secret, '2027-03-01', 50);
+        $this->entry($colleague, $secret, '2027-03-02 08:00:00', 4 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization);
+
+        // Assert
+        $response->assertOk();
+        $json = $response->json();
+        $this->assertIsArray($json);
+        $this->assertNoKeyMatches($json, self::MONEY_KEY);
+        $content = (string) $response->getContent();
+        $this->assertStringNotContainsString('Confidential Rebrand', $content);
+        $this->assertStringNotContainsString($secret->getKey(), $content);
+        $this->assertStringNotContainsString('Managed Website', $content);
+        $this->assertStringNotContainsString($managed->getKey(), $content);
+        // Not vacuous: the colleague's hours are there
+        $march = $this->monthOf($response, $colleague->getKey(), '2027-03-01');
+        $this->assertSame(50 * self::HOUR, $march['assigned_seconds']);
+        $this->assertSame(4 * self::HOUR, $march['logged_seconds']);
+    }
+
+    public function test_query_count_does_not_grow_with_people(): void
+    {
+        // Arrange: every extra person has a working week, a holiday calendar, allocations and time
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $addPeople = function (int $count) use ($data, $project): void {
+            for ($i = 0; $i < $count; $i++) {
+                $member = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+                $this->workWeek($member, '2027-01-01', 40);
+                $this->holidays($member, ['2027-04-02'], 'Calendar '.$member->getKey());
+                $this->allocate($member, $project, '2027-03-01', 20);
+                $this->allocate($member, $project, '2027-05-01', 20);
+                $this->entry($member, $project, '2027-03-02 08:00:00', self::HOUR);
+            }
+        };
+        $addPeople(2);
+        $this->actAs($data->user);
+        // Warm-up, so both measured requests start from the same state
+        $this->getOccupancy($data->organization)->assertOk();
+
+        // Act: three people, then twelve
+        $this->enableQueryLog();
+        $this->getOccupancy($data->organization)->assertOk();
+        $withThree = count($this->getQueryLog());
+        $addPeople(9);
+        $this->enableQueryLog();
+        $response = $this->getOccupancy($data->organization);
+        $withTwelve = count($this->getQueryLog());
+
+        // Assert
+        $response->assertOk();
+        $this->assertCount(12, $response->json('data'));
+        $this->assertSame($withThree, $withTwelve);
+    }
+}
