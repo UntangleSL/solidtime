@@ -1,0 +1,705 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { computed, nextTick } from 'vue';
+import { mount, type VueWrapper } from '@vue/test-utils';
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
+import axios from 'axios';
+import OccupancyView from './OccupancyView.vue';
+
+const { pageProps } = vi.hoisted(() => ({
+    pageProps: {} as Record<string, unknown>,
+}));
+
+vi.mock('@inertiajs/vue3', async () => {
+    const { h } = await import('vue');
+    return {
+        usePage: () => ({ props: pageProps }),
+        router: { visit: vi.fn() },
+        Link: {
+            props: { href: { type: String, default: '' } },
+            setup(props: { href: string }, { slots }: { slots: { default?: () => unknown } }) {
+                return () => h('a', { href: props.href }, slots.default?.() as never);
+            },
+        },
+    };
+});
+
+vi.mock('@/utils/useUser', () => ({ getCurrentOrganizationId: () => 'org-1' }));
+
+vi.mock('@/utils/useOrganizationQuery', () => ({
+    useOrganizationQuery: () => ({
+        organization: computed(() => ({ number_format: 'comma-point' })),
+    }),
+}));
+
+vi.mock('axios', () => ({
+    default: { get: vi.fn() },
+}));
+
+const axiosGet = vi.mocked(axios.get);
+
+const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
+const H = 3600;
+
+const MONTHS = ['2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01', '2027-08-01'];
+
+const labels = {
+    tabs: { occupancy: 'Occupancy' },
+    common: {
+        former_member: 'Former member',
+        try_again: 'Try again',
+        load_error: 'Couldn’t load profitability figures.',
+        show_all: 'Show all',
+        this_month_suffix: '(this month)',
+        previous_months: 'Previous months',
+        next_months: 'Next months',
+        this_month: 'This month',
+    },
+    occupancy: {
+        table_aria: 'Occupancy',
+        kpi: {
+            available: 'Available hours',
+            assigned: 'Assigned hours',
+            free: 'Free hours',
+            over_count: 'People over-allocated',
+        },
+        kpi_caption: 'Figures for :month.',
+        columns: { person: 'Person' },
+        cell: {
+            assigned_of: ':assigned of :available',
+            free: ':n h free',
+            over: ':n h over',
+            full: 'No free hours',
+            none: 'No available hours',
+            logged: 'Logged :h',
+        },
+        no_working_week: 'No working week',
+        row_flag: 'Over-allocated in :n months',
+        over_tooltip: 'Assigned hours are above available hours.',
+        sort_tooltip: 'Sort by free hours',
+        filter: 'Filter people',
+        filter_empty: 'No people match this filter.',
+        empty_title: 'No one to show yet',
+        empty_body_admin:
+            'Set each person’s working week in Settings to see their available hours.',
+        empty_body_pm: 'An Admin sets each person’s working week.',
+        meter_valuetext: ':assigned of :available assigned, :free',
+        meter_no_free: 'no free hours',
+    },
+};
+
+const adminLabels = {
+    people: {
+        set_in_settings: 'Set in Settings',
+        go_to_settings: 'Go to Settings',
+    },
+};
+
+/** Owner/Admin (`settings` view and the `admin` labels) or a project manager. */
+function share(scope: 'owner' | 'pm' = 'owner') {
+    pageProps.profitability = {
+        enabled: true,
+        url: 'https://app.example.test/profitability',
+        views:
+            scope === 'owner'
+                ? ['projects', 'clients', 'people', 'occupancy', 'settings']
+                : ['projects', 'occupancy'],
+        organization_url: ORG_URL,
+        labels: scope === 'owner' ? { ...labels, admin: adminLabels } : labels,
+    };
+}
+
+type Cell = {
+    month: string;
+    available_seconds: number | null;
+    assigned_seconds: number;
+    logged_seconds: number | null;
+};
+
+/** Six months; the first two (March current, so February-style past is not in view) carry logs. */
+function months(overrides: Partial<Cell>[] = []): Cell[] {
+    return MONTHS.map((month, index) => ({
+        month,
+        available_seconds: 120 * H,
+        assigned_seconds: 32 * H,
+        logged_seconds: index === 0 ? 10 * H : null,
+        ...(overrides[index] ?? {}),
+    }));
+}
+
+function person(overrides: Record<string, unknown> = {}) {
+    return {
+        member_id: 'm-1',
+        name: 'Ana',
+        is_placeholder: false,
+        months: months(),
+        ...overrides,
+    };
+}
+
+function respond(
+    rows: unknown[],
+    kpi: Record<string, number> = {},
+    meta: Record<string, unknown> = {}
+) {
+    axiosGet.mockResolvedValue({
+        data: {
+            data: rows,
+            meta: {
+                from: '2027-03',
+                months: MONTHS,
+                current_month: '2027-03-01',
+                today: '2027-03-15',
+                kpi: {
+                    available_seconds: 368 * H,
+                    assigned_seconds: 310 * H,
+                    free_seconds: 84 * H,
+                    over_count: 1,
+                    ...kpi,
+                },
+                ...meta,
+            },
+        },
+    });
+}
+
+let wrapper: VueWrapper | null = null;
+
+function mountView() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    wrapper = mount(OccupancyView, {
+        attachTo: document.body,
+        global: { plugins: [[VueQueryPlugin, { queryClient }]] },
+    });
+    return wrapper;
+}
+
+async function settle() {
+    for (let i = 0; i < 4; i++) {
+        await nextTick();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await nextTick();
+}
+
+function all(testid: string, root: ParentNode = document.body): HTMLElement[] {
+    return Array.from(root.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]`));
+}
+
+function query(testid: string, root: ParentNode = document.body): HTMLElement | null {
+    return all(testid, root)[0] ?? null;
+}
+
+function clean(value: string | null | undefined): string {
+    return value?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+function text(testid: string, root: ParentNode = document.body): string {
+    return clean(query(testid, root)?.textContent);
+}
+
+function rowNames(): string[] {
+    return all('profitability-occupancy-row').map((row) =>
+        text('profitability-occupancy-name', row)
+    );
+}
+
+function cell(row: HTMLElement, month: string): HTMLElement {
+    const found = row.querySelector<HTMLElement>(
+        `[data-testid="profitability-occupancy-cell"][data-month="${month}"]`
+    );
+    if (!found) throw new Error(`no cell ${month}`);
+    return found;
+}
+
+describe('OccupancyView', () => {
+    beforeEach(() => {
+        for (const key of Object.keys(pageProps)) delete pageProps[key];
+        axiosGet.mockReset();
+        window.history.replaceState(null, '', '/profitability?view=occupancy');
+    });
+
+    afterEach(() => {
+        wrapper?.unmount();
+        wrapper = null;
+        document.body.innerHTML = '';
+    });
+
+    it('fetches the server window and shows the four KPI tiles for the first month', async () => {
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, undefined);
+        expect(query('profitability-occupancy-view')).not.toBeNull();
+        const values = Array.from(document.body.querySelectorAll('dd')).map((dd) =>
+            clean(dd.textContent)
+        );
+        expect(values).toEqual(['368 h', '310 h', '84 h', '1']);
+        expect(query('profitability-occupancy-kpi-over-icon')).not.toBeNull();
+        expect(text('profitability-occupancy-kpi-caption')).toBe('Figures for Mar 2027.');
+        expect(text('profitability-occupancy-window')).toBe('Mar – Aug 2027');
+    });
+
+    it('renders one row per person with assigned of available, a meter, free hours and logged', async () => {
+        share();
+        respond([person(), person({ member_id: 'm-2', name: 'Bo' })]);
+        mountView();
+        await settle();
+
+        const table = document.body.querySelector('[role="table"]');
+        expect(table?.getAttribute('aria-label')).toBe('Occupancy');
+        expect(rowNames()).toEqual(['Ana', 'Bo']);
+        const row = all('profitability-occupancy-row')[0] as HTMLElement;
+        const march = cell(row, '2027-03-01');
+        expect(clean(march.textContent)).toContain('32 h of 120 h');
+        expect(text('profitability-occupancy-status', march)).toBe('88 h free');
+        expect(text('profitability-occupancy-logged', march)).toBe('Logged 10 h');
+        const meter = march.querySelector('[role="meter"]');
+        expect(meter?.getAttribute('aria-valuetext')).toBe('32 h of 120 h assigned, 88 h free');
+        expect(meter?.getAttribute('aria-valuenow')).toBe(String(32 * H));
+        expect(meter?.getAttribute('aria-valuemax')).toBe(String(120 * H));
+        expect(all('profitability-allocation-meter', row)).toHaveLength(6);
+    });
+
+    it('marks the current month header with the (this month) suffix', async () => {
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+
+        const headers = all('profitability-occupancy-month-header');
+        expect(headers).toHaveLength(6);
+        const current = Array.from(headers[0]?.querySelectorAll('span') ?? []).map((span) =>
+            clean(span.textContent)
+        );
+        expect(current).toEqual(['Mar 2027', '(this month)']);
+        expect(headers[0]?.querySelector('span')?.className).toContain('font-semibold');
+        expect(clean(headers[1]?.textContent)).toBe('Apr 2027');
+    });
+
+    it('shows an over cell with the red icon, the words and the red meter portion', async () => {
+        share();
+        respond([person({ months: months([{ assigned_seconds: 126 * H }]) })]);
+        mountView();
+        await settle();
+
+        const row = all('profitability-occupancy-row')[0] as HTMLElement;
+        const march = cell(row, '2027-03-01');
+        expect(march.getAttribute('data-status')).toBe('over');
+        const over = query('profitability-occupancy-over', march) as HTMLElement;
+        expect(clean(over.textContent)).toBe('6 h over');
+        expect(over.className).toContain('text-red-700');
+        expect(over.className).toContain('font-semibold');
+        expect(over.querySelector('svg')).not.toBeNull();
+        expect(query('profitability-allocation-meter-over', march)).not.toBeNull();
+        expect(march.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe(
+            '126 h of 120 h assigned, 6 h over'
+        );
+        // The neighbour month is not over
+        expect(query('profitability-occupancy-over', cell(row, '2027-04-01'))).toBeNull();
+    });
+
+    it('shows full and no-available-hours states in words', async () => {
+        share();
+        respond([
+            person({
+                months: months([
+                    { assigned_seconds: 120 * H },
+                    { available_seconds: 0, assigned_seconds: 0 },
+                ]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        const row = all('profitability-occupancy-row')[0] as HTMLElement;
+        expect(text('profitability-occupancy-status', cell(row, '2027-03-01'))).toBe(
+            'No free hours'
+        );
+        expect(text('profitability-occupancy-status', cell(row, '2027-04-01'))).toBe(
+            'No available hours'
+        );
+        expect(
+            cell(row, '2027-03-01').querySelector('[role="meter"]')?.getAttribute('aria-valuetext')
+        ).toBe('120 h of 120 h assigned, no free hours');
+    });
+
+    it('omits the logged line in future months, never "Logged 0 h"', async () => {
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+
+        const row = all('profitability-occupancy-row')[0] as HTMLElement;
+        expect(all('profitability-occupancy-logged', row)).toHaveLength(1);
+        for (const month of MONTHS.slice(1)) {
+            expect(query('profitability-occupancy-logged', cell(row, month))).toBeNull();
+        }
+    });
+
+    it('shows the Former member badge and the full name as a title for placeholders', async () => {
+        share();
+        respond([person({ member_id: 'm-9', name: 'Old Timer', is_placeholder: true })]);
+        mountView();
+        await settle();
+
+        expect(text('profitability-occupancy-former')).toBe('Former member');
+        expect(query('profitability-occupancy-name')?.getAttribute('title')).toBe('Old Timer');
+    });
+
+    it('shows hours only: no amount, cost, margin or currency symbol', async () => {
+        share();
+        respond([
+            person({ months: months([{ assigned_seconds: 126 * H }]) }),
+            person({ member_id: 'm-2', name: 'Bo' }),
+        ]);
+        mountView();
+        await settle();
+
+        const content = clean(query('profitability-occupancy-view')?.textContent);
+        expect(content).not.toMatch(/amount|cost|margin|revenue|rate/i);
+        expect(content).not.toMatch(/[€$£¥]/);
+        expect(content).toContain('h');
+    });
+
+    it('sorts by name first, then by free hours of a clicked month with aria-sort', async () => {
+        share();
+        respond([
+            person({ member_id: 'm-3', name: 'Carla', months: months([{ assigned_seconds: 0 }]) }),
+            person({
+                member_id: 'm-1',
+                name: 'Ana',
+                months: months([{ assigned_seconds: 130 * H }]),
+            }),
+            person({
+                member_id: 'm-2',
+                name: 'Bo',
+                months: months([{ available_seconds: null, assigned_seconds: 0 }]),
+            }),
+            person({
+                member_id: 'm-4',
+                name: 'Dan',
+                months: months([{ assigned_seconds: 60 * H }]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        expect(rowNames()).toEqual(['Ana', 'Bo', 'Carla', 'Dan']);
+        expect(query('profitability-occupancy-person-header')?.getAttribute('aria-sort')).toBe(
+            'ascending'
+        );
+        const march = all('profitability-occupancy-month-header')[0] as HTMLElement;
+        expect(march.getAttribute('aria-sort')).toBe('none');
+
+        (query('profitability-occupancy-sort-month', march) as HTMLElement).click();
+        await settle();
+
+        // Carla 120 h free, Dan 60 h free, Ana 10 h over, Bo without a working week last
+        expect(rowNames()).toEqual(['Carla', 'Dan', 'Ana', 'Bo']);
+        expect(march.getAttribute('aria-sort')).toBe('descending');
+        expect(query('profitability-occupancy-person-header')?.getAttribute('aria-sort')).toBe(
+            'none'
+        );
+        expect(all('profitability-occupancy-month-header')[1]?.getAttribute('aria-sort')).toBe(
+            'none'
+        );
+
+        (query('profitability-occupancy-sort-name') as HTMLElement).click();
+        await settle();
+        expect(rowNames()).toEqual(['Ana', 'Bo', 'Carla', 'Dan']);
+    });
+
+    it('offers no filter for 10 people', async () => {
+        share();
+        respond(
+            Array.from({ length: 10 }, (_, index) =>
+                person({ member_id: `m-${index}`, name: `Person ${index}` })
+            )
+        );
+        mountView();
+        await settle();
+
+        expect(all('profitability-occupancy-row')).toHaveLength(10);
+        expect(query('profitability-occupancy-filter')).toBeNull();
+    });
+
+    it('filters 11 people by name, and Show all clears a filter without matches', async () => {
+        share();
+        respond([
+            ...Array.from({ length: 10 }, (_, index) =>
+                person({ member_id: `m-${index}`, name: `Person ${index}` })
+            ),
+            person({ member_id: 'm-ana', name: 'Ana Lopez' }),
+        ]);
+        mountView();
+        await settle();
+
+        const input = query('profitability-occupancy-filter') as HTMLInputElement;
+        expect(input).not.toBeNull();
+        expect(input.getAttribute('aria-label')).toBe('Filter people');
+
+        input.value = 'lopez';
+        input.dispatchEvent(new Event('input'));
+        await settle();
+        expect(rowNames()).toEqual(['Ana Lopez']);
+
+        input.value = 'nobody';
+        input.dispatchEvent(new Event('input'));
+        await settle();
+        expect(all('profitability-occupancy-row')).toHaveLength(0);
+        expect(text('profitability-occupancy-filter-empty')).toContain(
+            'No people match this filter.'
+        );
+
+        (query('profitability-occupancy-show-all') as HTMLElement).click();
+        await settle();
+        expect(all('profitability-occupancy-row')).toHaveLength(11);
+        expect((query('profitability-occupancy-filter') as HTMLInputElement).value).toBe('');
+    });
+
+    it('flags a person over in any visible month with the number of months', async () => {
+        share();
+        respond([
+            person({
+                months: months([{ assigned_seconds: 130 * H }, {}, { assigned_seconds: 121 * H }]),
+            }),
+            person({ member_id: 'm-2', name: 'Bo' }),
+        ]);
+        mountView();
+        await settle();
+
+        const flags = all('profitability-occupancy-row-flag');
+        expect(flags).toHaveLength(1);
+        expect(flags[0]?.getAttribute('aria-label')).toBe('Over-allocated in 2 months');
+        expect(flags[0]?.getAttribute('tabindex')).toBe('0');
+        expect(flags[0]?.className).toContain('text-red-700');
+        expect(flags[0]?.closest('[data-testid="profitability-occupancy-row"]')).toBe(
+            all('profitability-occupancy-row')[0]
+        );
+        // The over status line is focusable so its tooltip is reachable by keyboard
+        expect(query('profitability-occupancy-over')?.getAttribute('tabindex')).toBe('0');
+    });
+
+    it('shows only "No working week" in a cell without a week, with Set in Settings for an Owner', async () => {
+        share('owner');
+        respond([
+            person({
+                member_id: 'm-7',
+                months: months([{ available_seconds: null, assigned_seconds: 8 * H }]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        const row = all('profitability-occupancy-row')[0] as HTMLElement;
+        const march = cell(row, '2027-03-01');
+        expect(march.getAttribute('data-status')).toBe('no_week');
+        expect(query('profitability-allocation-meter', march)).toBeNull();
+        expect(query('profitability-occupancy-logged', march)).toBeNull();
+        expect(text('profitability-occupancy-no-working-week', march)).toContain('No working week');
+        const link = query('profitability-occupancy-set-in-settings', march);
+        expect(link?.textContent?.trim()).toBe('Set in Settings');
+        const href = new URL(link?.getAttribute('href') ?? '', 'https://app.example.test');
+        expect(href.searchParams.get('view')).toBe('settings');
+        expect(href.searchParams.get('member')).toBe('m-7');
+    });
+
+    it('a project manager sees "No working week" without the Settings link', async () => {
+        share('pm');
+        respond([person({ months: months([{ available_seconds: null }]) })]);
+        mountView();
+        await settle();
+
+        expect(text('profitability-occupancy-no-working-week')).toBe('No working week');
+        expect(query('profitability-occupancy-set-in-settings')).toBeNull();
+    });
+
+    it('first load: a busy spinner card and -- in every KPI tile, no table', async () => {
+        share();
+        axiosGet.mockReturnValue(new Promise(() => {}));
+        mountView();
+        await settle();
+
+        const loading = query('profitability-occupancy-loading');
+        expect(loading?.getAttribute('aria-busy')).toBe('true');
+        expect(loading?.className).toContain('py-12');
+        const values = Array.from(document.body.querySelectorAll('dd')).map((dd) =>
+            clean(dd.textContent)
+        );
+        expect(values).toEqual(['--', '--', '--', '--']);
+        expect(query('profitability-occupancy-kpi-over-icon')).toBeNull();
+        expect(query('profitability-occupancy-table')).toBeNull();
+        expect(query('profitability-occupancy-kpi-caption')).toBeNull();
+    });
+
+    it('shows the load error with Try again, which refetches', async () => {
+        share();
+        axiosGet.mockRejectedValue(new Error('network'));
+        mountView();
+        // The query retries once after 300 ms before it reports the error
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await settle();
+
+        expect(text('profitability-occupancy-error')).toContain('Couldn’t load');
+        expect(query('profitability-occupancy-table')).toBeNull();
+        expect(document.body.querySelectorAll('dd')).toHaveLength(0);
+
+        axiosGet.mockReset();
+        respond([person()]);
+        (query('profitability-occupancy-retry') as HTMLElement).click();
+        await settle();
+        expect(axiosGet).toHaveBeenCalledTimes(1);
+        expect(query('profitability-occupancy-error')).toBeNull();
+        expect(all('profitability-occupancy-row')).toHaveLength(1);
+    });
+
+    it('empty for an Owner: heading, the admin body and Go to Settings', async () => {
+        share('owner');
+        respond(
+            [
+                person({ months: months(MONTHS.map(() => ({ available_seconds: null }))) }),
+                person({
+                    member_id: 'm-2',
+                    name: 'Bo',
+                    months: months(MONTHS.map(() => ({ available_seconds: null }))),
+                }),
+            ],
+            { available_seconds: 0, assigned_seconds: 0, free_seconds: 0, over_count: 0 }
+        );
+        mountView();
+        await settle();
+
+        const empty = query('profitability-occupancy-empty') as HTMLElement;
+        expect(empty.className).toContain('py-12');
+        expect(clean(empty.querySelector('p')?.textContent)).toBe('No one to show yet');
+        expect(text('profitability-occupancy-empty-body')).toBe(
+            'Set each person’s working week in Settings to see their available hours.'
+        );
+        const link = query('profitability-occupancy-go-to-settings');
+        expect(link?.textContent?.trim()).toBe('Go to Settings');
+        const href = new URL(link?.getAttribute('href') ?? '', 'https://app.example.test');
+        expect(href.searchParams.get('view')).toBe('settings');
+        expect(href.searchParams.get('member')).toBeNull();
+        expect(query('profitability-occupancy-table')).toBeNull();
+    });
+
+    it('empty for a project manager: the PM body and no link', async () => {
+        share('pm');
+        respond([person({ months: months(MONTHS.map(() => ({ available_seconds: null }))) })], {
+            over_count: 0,
+        });
+        mountView();
+        await settle();
+
+        expect(query('profitability-occupancy-empty')).not.toBeNull();
+        expect(text('profitability-occupancy-empty-body')).toBe(
+            'An Admin sets each person’s working week.'
+        );
+        expect(query('profitability-occupancy-go-to-settings')).toBeNull();
+    });
+
+    it('populated with nobody over: the over tile shows 0 without the icon', async () => {
+        share();
+        respond([person()], { over_count: 0 });
+        mountView();
+        await settle();
+
+        expect(text('profitability-occupancy-kpi-over')).toBe('0');
+        expect(query('profitability-occupancy-kpi-over-icon')).toBeNull();
+        expect(all('profitability-occupancy-row-flag')).toHaveLength(0);
+        expect(all('profitability-occupancy-row')).toHaveLength(1);
+    });
+
+    it('moves six months forward, keeps the rows while refetching and writes ?from=', async () => {
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+
+        let resolveNext: (value: unknown) => void = () => {};
+        axiosGet.mockReturnValueOnce(new Promise((resolve) => (resolveNext = resolve)));
+        (query('profitability-occupancy-next') as HTMLElement).click();
+        await settle();
+
+        expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2027-09' },
+        });
+        expect(new URL(window.location.href).searchParams.get('from')).toBe('2027-09');
+        // Refetch: the previous window stays, the toolbar spinner shows, no loading card
+        expect(all('profitability-occupancy-row')).toHaveLength(1);
+        expect(query('profitability-occupancy-refreshing')).not.toBeNull();
+        expect(query('profitability-occupancy-loading')).toBeNull();
+
+        const next = [
+            '2027-09-01',
+            '2027-10-01',
+            '2027-11-01',
+            '2027-12-01',
+            '2028-01-01',
+            '2028-02-01',
+        ];
+        resolveNext({
+            data: {
+                data: [
+                    person({
+                        months: next.map((month) => ({
+                            month,
+                            available_seconds: 120 * H,
+                            assigned_seconds: 0,
+                            logged_seconds: null,
+                        })),
+                    }),
+                ],
+                meta: {
+                    from: '2027-09',
+                    months: next,
+                    current_month: '2027-03-01',
+                    today: '2027-03-15',
+                    kpi: {
+                        available_seconds: 120 * H,
+                        assigned_seconds: 0,
+                        free_seconds: 120 * H,
+                        over_count: 0,
+                    },
+                },
+            },
+        });
+        await settle();
+
+        expect(query('profitability-occupancy-refreshing')).toBeNull();
+        expect(text('profitability-occupancy-window')).toBe('Sep 2027 – Feb 2028');
+        expect(text('profitability-occupancy-kpi-caption')).toBe('Figures for Sep 2027.');
+        expect(all('profitability-occupancy-logged')).toHaveLength(0);
+        // Off-window: "This month" goes back to the server's current month
+        const thisMonth = query('profitability-occupancy-this-month') as HTMLElement;
+        expect(thisMonth.textContent?.trim()).toBe('This month');
+        respond([person()]);
+        thisMonth.click();
+        await settle();
+        expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2027-03' },
+        });
+        expect(query('profitability-occupancy-this-month')).toBeNull();
+    });
+
+    it('starts from a valid ?from= and ignores a malformed one', async () => {
+        window.history.replaceState(null, '', '/profitability?view=occupancy&from=2026-12');
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2026-12' },
+        });
+
+        wrapper?.unmount();
+        axiosGet.mockReset();
+        window.history.replaceState(null, '', '/profitability?view=occupancy&from=2026-13');
+        respond([person()]);
+        mountView();
+        await settle();
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, undefined);
+    });
+});

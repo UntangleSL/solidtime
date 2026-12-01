@@ -1,0 +1,236 @@
+import axios from 'axios';
+import { computed, toValue, type MaybeRefOrGetter } from 'vue';
+import { keepPreviousData, useQuery } from '@tanstack/vue-query';
+import { getCurrentOrganizationId } from '@/utils/useUser';
+import { useProfitabilityProps } from './labels';
+
+// Client of the Occupancy tab (09-10, GET {organization_url}/views/occupancy?from=YYYY-MM): six
+// months per person with available, assigned and logged hours, plus first-month KPIs. Owner, Admin
+// and every project manager (D-09); everybody else gets a 404 and the page never lists the tab.
+// Hours only: the payload has no money key and no project list (UI-D18). Web-group route (session +
+// XSRF) through the global axios, never the generated API client.
+
+export interface OccupancyMonth {
+    /** `YYYY-MM-01`. */
+    month: string;
+    /** Null when the person has no working week in force in the month. */
+    available_seconds: number | null;
+    assigned_seconds: number;
+    /** Null after the server's current month (future months have no logged line). */
+    logged_seconds: number | null;
+}
+
+export interface OccupancyRow {
+    member_id: string;
+    name: string;
+    is_placeholder: boolean;
+    months: OccupancyMonth[];
+}
+
+export interface OccupancyKpi {
+    available_seconds: number;
+    assigned_seconds: number;
+    free_seconds: number;
+    over_count: number;
+}
+
+export interface OccupancyMeta {
+    /** `YYYY-MM` of the first visible month. */
+    from: string | null;
+    /** The six visible months, `YYYY-MM-01`. */
+    months: string[];
+    /** The server's current month (`YYYY-MM-01`); "now" never comes from the browser clock. */
+    current_month: string | null;
+    today: string | null;
+    kpi: OccupancyKpi | null;
+}
+
+export interface Occupancy {
+    data: OccupancyRow[];
+    meta: OccupancyMeta;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isString(value: unknown): value is string {
+    return typeof value === 'string';
+}
+
+function isNumber(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value);
+}
+
+function seconds(value: unknown): number {
+    return isNumber(value) ? value : 0;
+}
+
+function nullableNumber(value: unknown): number | null {
+    return isNumber(value) ? value : null;
+}
+
+const MONTH = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseMonth(value: unknown): OccupancyMonth | null {
+    if (!isRecord(value) || !isString(value.month) || !MONTH.test(value.month)) return null;
+    return {
+        month: value.month,
+        available_seconds: nullableNumber(value.available_seconds),
+        assigned_seconds: seconds(value.assigned_seconds),
+        logged_seconds: nullableNumber(value.logged_seconds),
+    };
+}
+
+/** One person, or null without a member id or name. Unknown figures stay null, never 0. */
+export function parseOccupancyRow(value: unknown): OccupancyRow | null {
+    if (!isRecord(value) || !isString(value.member_id) || !isString(value.name)) return null;
+    const months = Array.isArray(value.months)
+        ? value.months.map(parseMonth).filter((month): month is OccupancyMonth => month !== null)
+        : [];
+    return {
+        member_id: value.member_id,
+        name: value.name,
+        is_placeholder: value.is_placeholder === true,
+        months,
+    };
+}
+
+function parseKpi(value: unknown): OccupancyKpi | null {
+    if (!isRecord(value)) return null;
+    return {
+        available_seconds: seconds(value.available_seconds),
+        assigned_seconds: seconds(value.assigned_seconds),
+        free_seconds: seconds(value.free_seconds),
+        over_count: seconds(value.over_count),
+    };
+}
+
+/** The whole response body, or null when `data` is not a list. */
+export function parseOccupancy(value: unknown): Occupancy | null {
+    if (!isRecord(value) || !Array.isArray(value.data)) return null;
+    const rows = value.data
+        .map(parseOccupancyRow)
+        .filter((row): row is OccupancyRow => row !== null);
+    const meta = isRecord(value.meta) ? value.meta : {};
+    return {
+        data: rows,
+        meta: {
+            from: isString(meta.from) ? meta.from : null,
+            months: Array.isArray(meta.months)
+                ? meta.months.filter((month): month is string => isString(month))
+                : [],
+            current_month: isString(meta.current_month) ? meta.current_month : null,
+            today: isString(meta.today) ? meta.today : null,
+            kpi: parseKpi(meta.kpi),
+        },
+    };
+}
+
+export async function fetchOccupancy(
+    organizationUrl: string,
+    from: string | null
+): Promise<Occupancy> {
+    const response = await axios.get(
+        `${organizationUrl}/views/occupancy`,
+        from === null ? undefined : { params: { from } }
+    );
+    const view = parseOccupancy(response.data);
+    if (view === null) {
+        throw new Error('Malformed occupancy view');
+    }
+    return view;
+}
+
+/**
+ * The Occupancy view for one window (key `['profitability', orgId, 'occupancy', from]`; `from` null
+ * lets the server start at its current month). The previous window stays on screen while the next one
+ * loads (refetch state). Disabled until the shared prop carries the organization URL.
+ */
+export function useOccupancyQuery(from: MaybeRefOrGetter<string | null>) {
+    const profitability = useProfitabilityProps();
+    const organizationUrl = computed(() => profitability.value.organization_url ?? null);
+    return useQuery({
+        queryKey: computed(() => [
+            'profitability',
+            getCurrentOrganizationId() ?? null,
+            'occupancy',
+            toValue(from),
+        ]),
+        queryFn: () => fetchOccupancy(organizationUrl.value as string, toValue(from)),
+        enabled: computed(() => organizationUrl.value !== null),
+        placeholderData: keepPreviousData,
+        retry: 1,
+        retryDelay: 300,
+        staleTime: 1000 * 30,
+    });
+}
+
+export type CellStatusKind = 'no_week' | 'none' | 'full' | 'free' | 'over';
+
+export interface CellStatus {
+    kind: CellStatusKind;
+    /** Free seconds for `free`, seconds over for `over`, 0 otherwise. */
+    seconds: number;
+}
+
+/**
+ * The status line of one cell (UI-SPEC Surface 2). Exact seconds, like the server's free-hours check:
+ * no working week -> `no_week`; nothing available and nothing assigned -> `none`; assigned above
+ * available -> `over`; equal -> `full`; else `free`.
+ */
+export function cellStatus(available: number | null, assigned: number): CellStatus {
+    if (available === null) return { kind: 'no_week', seconds: 0 };
+    const assignedSeconds = Math.max(0, assigned);
+    if (available <= 0 && assignedSeconds === 0) return { kind: 'none', seconds: 0 };
+    if (assignedSeconds > available) return { kind: 'over', seconds: assignedSeconds - available };
+    if (assignedSeconds === available) return { kind: 'full', seconds: 0 };
+    return { kind: 'free', seconds: available - assignedSeconds };
+}
+
+/** How many of the row's months are over capacity (the row flag's `:n`). */
+export function overMonthCount(row: OccupancyRow): number {
+    return row.months.filter(
+        (month) => cellStatus(month.available_seconds, month.assigned_seconds).kind === 'over'
+    ).length;
+}
+
+/**
+ * The free-hours sort key of one cell: available minus assigned (negative when over), null without a
+ * working week (or without the month), so those people sort last.
+ */
+export function freeForSort(cell: OccupancyMonth | null | undefined): number | null {
+    if (!cell || cell.available_seconds === null) return null;
+    return cell.available_seconds - cell.assigned_seconds;
+}
+
+/** The table order: name ascending (default) or free hours of one visible month, most free first. */
+export type OccupancySort = { by: 'name' } | { by: 'month'; month: string };
+
+function byName(a: OccupancyRow, b: OccupancyRow): number {
+    const names = a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
+    if (names !== 0) return names;
+    // Same name: the member id keeps the order stable whatever order the server sent.
+    return a.member_id < b.member_id ? -1 : a.member_id > b.member_id ? 1 : 0;
+}
+
+/**
+ * A sorted copy of the rows. By month: free hours descending (an over-allocated person has negative
+ * free hours, so sorts after everybody with free hours), people without a working week that month
+ * last, ties by name. Never mutates the input.
+ */
+export function sortRows(rows: readonly OccupancyRow[], sort: OccupancySort): OccupancyRow[] {
+    const sorted = [...rows];
+    if (sort.by === 'name') return sorted.sort(byName);
+    const key = sort.month.slice(0, 7);
+    const free = (row: OccupancyRow) =>
+        freeForSort(row.months.find((cell) => cell.month.slice(0, 7) === key));
+    return sorted.sort((a, b) => {
+        const freeA = free(a);
+        const freeB = free(b);
+        if (freeA === null && freeB !== null) return 1;
+        if (freeB === null && freeA !== null) return -1;
+        if (freeA !== null && freeB !== null && freeA !== freeB) return freeB - freeA;
+        return byName(a, b);
+    });
+}
