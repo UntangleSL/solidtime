@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Profitability;
 
 use App\Enums\Role;
+use App\Models\Client;
 use App\Models\Member;
 use App\Models\Organization;
 use App\Models\Project;
@@ -21,17 +22,20 @@ use App\Profitability\Http\Controllers\DaysOffController;
 use App\Profitability\Http\Requests\DayOffRequest;
 use App\Profitability\Http\Requests\OverrideRequest;
 use App\Profitability\Models\CalendarHoliday;
+use App\Profitability\Models\ClientAccountManager;
 use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberAbsenceOverride;
 use App\Profitability\Models\MemberHolidayCalendar;
 use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\Models\ProjectAllocation;
+use App\Profitability\Models\ProjectManager;
 use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\AvailabilityService;
 use App\Profitability\Reporting\AvailableHoursCalculator;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use Tests\TestCaseWithDatabase;
 
@@ -51,6 +55,8 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(MemberHolidayCalendar::class)]
 #[UsesClass(MemberWorkWeek::class)]
 #[UsesClass(ProjectAllocation::class)]
+#[UsesClass(ProjectManager::class)]
+#[UsesClass(ClientAccountManager::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
@@ -387,5 +393,127 @@ class AbsenceOverridesTest extends TestCaseWithDatabase
         $response->assertNoContent();
         $this->assertNull($override->fresh());
         $this->assertNotNull($kept->fresh());
+    }
+
+    /**
+     * The override routes (name, method) crossed with every caller who is not Owner or Admin of the
+     * organization: profitability assignments, plain employee, core Manager, placeholder and the owner of
+     * another organization.
+     *
+     * @return array<string, array{string, string, string}>
+     */
+    public static function nonAdminCalls(): array
+    {
+        $routes = [
+            'index' => ['profitability.settings.people.overrides', 'GET'],
+            'store' => ['profitability.settings.people.overrides.store', 'POST'],
+            'destroy' => ['profitability.settings.people.overrides.destroy', 'DELETE'],
+        ];
+        $cases = [];
+        foreach (['project_manager', 'account_manager', 'employee', 'core_manager', 'placeholder', 'foreign_owner'] as $scope) {
+            foreach ($routes as $key => [$name, $method]) {
+                $cases[$scope.' '.$key] = [$scope, $name, $method];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * The caller of a scope and the organization whose override routes it calls.
+     *
+     * @return array{0: User, 1: Organization}
+     */
+    private function nonAdminActor(string $scope): array
+    {
+        if ($scope === 'foreign_owner') {
+            $target = $this->createUserWithRole(Role::Owner);
+            $outsider = $this->createUserWithRole(Role::Owner);
+
+            return [$outsider->user, $target->organization];
+        }
+
+        $role = match ($scope) {
+            'core_manager' => Role::Manager,
+            'placeholder' => Role::Placeholder,
+            default => Role::Employee,
+        };
+        $data = $this->createUserWithRole($role);
+        if ($scope === 'project_manager') {
+            $project = Project::factory()->forOrganization($data->organization)->billable()->create();
+            $assignment = new ProjectManager(['project_id' => $project->getKey(), 'member_id' => $data->member->getKey()]);
+            $assignment->organization_id = $data->organization->getKey();
+            $assignment->save();
+        }
+        if ($scope === 'account_manager') {
+            $client = Client::factory()->forOrganization($data->organization)->create();
+            $assignment = new ClientAccountManager(['client_id' => $client->getKey(), 'member_id' => $data->member->getKey()]);
+            $assignment->organization_id = $data->organization->getKey();
+            $assignment->save();
+        }
+
+        return [$data->user, $data->organization];
+    }
+
+    #[DataProvider('nonAdminCalls')]
+    public function test_non_admin_scopes_get_404(string $scope, string $name, string $method): void
+    {
+        // Arrange
+        [$user, $organization] = $this->nonAdminActor($scope);
+        $employee = Member::factory()->forOrganization($organization)->role(Role::Employee)->create();
+        $override = $this->override($employee, AbsenceOverrideKind::DayOff, '2027-04-05', '2027-04-09', 'Abroad');
+        $this->actAs($user);
+        $parameters = ['organization' => $organization->getKey(), 'memberId' => $employee->getKey()];
+        if ($method === 'DELETE') {
+            $parameters['override'] = $override->getKey();
+        }
+        $body = $method === 'POST' ? ['kind' => 'works', 'starts_on' => '2027-05-10', 'ends_on' => '2027-05-14'] : [];
+
+        // Act
+        $response = $this->json($method, route($name, $parameters, false), $body);
+        $invalid = $method === 'POST' ? $this->json($method, route($name, $parameters, false), ['kind' => 'holiday']) : null;
+
+        // Assert: a plain 404, also for an invalid body (no 422 oracle), and nothing changed
+        $response->assertNotFound();
+        $this->assertStringNotContainsString('Abroad', (string) $response->getContent());
+        if ($invalid !== null) {
+            $invalid->assertNotFound();
+            $this->assertArrayNotHasKey('errors', (array) $invalid->json());
+        }
+        $this->assertSame(1, MemberAbsenceOverride::query()->count());
+        $this->assertNotNull($override->fresh());
+    }
+
+    public function test_foreign_member_or_override_id_gets_404(): void
+    {
+        // Arrange
+        $fixture = $this->adminAndEmployee();
+        $colleague = Member::factory()->forOrganization($fixture->organization)->role(Role::Employee)->create();
+        $colleagues = $this->override($colleague, AbsenceOverrideKind::Works, '2027-04-05', '2027-04-09');
+        $other = $this->createUserWithRole(Role::Owner);
+        $foreign = $this->override($other->member, AbsenceOverrideKind::DayOff, '2027-04-05', '2027-04-09', 'Abroad');
+        $unknown = '00000000-0000-4000-8000-000000000000';
+        $body = ['kind' => 'works', 'starts_on' => '2027-05-10', 'ends_on' => '2027-05-14'];
+        $this->actAs($fixture->admin);
+
+        // Act
+        $responses = [
+            'list of a foreign member' => $this->getOverrides($fixture->organization, $other->member->getKey()),
+            'list of an unknown member' => $this->getOverrides($fixture->organization, $unknown),
+            'store for a foreign member' => $this->postOverride($fixture->organization, $other->member->getKey(), $body),
+            'delete a foreign override under its member' => $this->deleteOverride($fixture->organization, $other->member->getKey(), $foreign->getKey()),
+            'delete a foreign override under an own member' => $this->deleteOverride($fixture->organization, $fixture->employee->getKey(), $foreign->getKey()),
+            'delete a colleague override under another member' => $this->deleteOverride($fixture->organization, $fixture->employee->getKey(), $colleagues->getKey()),
+            'delete an unknown override' => $this->deleteOverride($fixture->organization, $fixture->employee->getKey(), $unknown),
+            'list in another organization' => $this->getOverrides($other->organization, $other->member->getKey()),
+        ];
+
+        // Assert
+        foreach ($responses as $label => $response) {
+            $this->assertSame(404, $response->status(), $label);
+        }
+        $this->assertNotNull($colleagues->fresh());
+        $this->assertNotNull($foreign->fresh());
+        $this->assertSame(2, MemberAbsenceOverride::query()->count());
     }
 }
