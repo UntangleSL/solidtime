@@ -57,7 +57,7 @@ class AllocationRulesTest extends TestCase
         // Assert
         $this->assertSame(545400, AllocationRules::ceiling(545904, 0));
         $this->assertSame(60 * self::HOUR, AllocationRules::ceiling(120 * self::HOUR, 60 * self::HOUR));
-        $this->assertSame(1800, AllocationRules::ceiling(5399, 0));
+        $this->assertSame(1800, AllocationRules::ceiling(3599, 0));
         $this->assertSame(0, AllocationRules::ceiling(1799, 0));
         $this->assertSame(0, AllocationRules::ceiling(null, 0));
         $this->assertSame(0, AllocationRules::ceiling(10 * self::HOUR, 11 * self::HOUR));
