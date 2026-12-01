@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Http\Middleware\ShareProfitabilityInertiaData;
+use App\Profitability\Http\Middleware\ShareWorkPlanningInertiaData;
 use App\Profitability\ProfitabilityServiceProvider;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia;
@@ -19,6 +20,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 use Tests\TestCaseWithDatabase;
 
 #[CoversClass(ShareProfitabilityInertiaData::class)]
+#[CoversClass(ShareWorkPlanningInertiaData::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
@@ -49,6 +51,22 @@ class SharedPropTest extends TestCaseWithDatabase
         $prop = null;
         $response->assertInertia(function (AssertableInertia $page) use (&$prop): void {
             $prop = $page->toArray()['props']['profitability'] ?? null;
+        });
+        $this->assertIsArray($prop);
+
+        /** @var array<string, mixed> $prop */
+        return $prop;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function workPlanningProp(TestResponse $response): array
+    {
+        $response->assertStatus(200);
+        $prop = null;
+        $response->assertInertia(function (AssertableInertia $page) use (&$prop): void {
+            $prop = $page->toArray()['props']['workPlanning'] ?? null;
         });
         $this->assertIsArray($prop);
 
@@ -194,5 +212,34 @@ class SharedPropTest extends TestCaseWithDatabase
         $this->assertTrue($prop['enabled']);
         $this->assertArrayNotHasKey('project', $prop);
         $this->assertSame(['nav' => 'Profitability'], $prop['labels']);
+    }
+
+    public function test_employee_gets_work_planning_with_urls_and_two_label_groups_on_the_dashboard(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->get(route('dashboard', [], false));
+        $workPlanning = $this->workPlanningProp($response);
+        $profitability = $this->profitabilityProp($response);
+
+        // Assert
+        $organizationUrl = url('profitability/organizations/'.$data->organization->getKey());
+        $this->assertSame(['enabled', 'urls', 'labels'], array_keys($workPlanning));
+        $this->assertTrue($workPlanning['enabled']);
+        $this->assertSame([
+            'my_assignments' => $organizationUrl.'/me/assignments',
+            'days_off' => $organizationUrl.'/me/days-off',
+        ], $workPlanning['urls']);
+        $labels = $workPlanning['labels'];
+        $this->assertIsArray($labels);
+        $labelKeys = array_keys($labels);
+        sort($labelKeys);
+        $this->assertSame(['days_off', 'my_assignments'], $labelKeys);
+        $this->assertSame('My assignments', $labels['my_assignments']['title']);
+        // Phase 8 invariant: no Profitability scope, nothing in the profitability prop
+        $this->assertSame(['enabled' => false], $profitability);
     }
 }

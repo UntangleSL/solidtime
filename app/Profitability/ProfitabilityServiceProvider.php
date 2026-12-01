@@ -10,6 +10,7 @@ use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Console\RenewPeriodsCommand;
 use App\Profitability\Console\ReportNonBillableCommand;
 use App\Profitability\Http\Middleware\ShareProfitabilityInertiaData;
+use App\Profitability\Http\Middleware\ShareWorkPlanningInertiaData;
 use App\Profitability\Periods\RecordRenewalPause;
 use App\Profitability\Reporting\ConsumptionQuery;
 use App\Profitability\TimeEntries\EnforceBillableOnBillableProject;
@@ -26,7 +27,8 @@ use Illuminate\Support\ServiceProvider;
  * from this directory.
  *
  * Inertia data is deliberately not shared from boot(): Octane flushes shared props on every request.
- * boot() only pushes the web-group middleware that shares the `profitability` prop per request.
+ * boot() only pushes the web-group middlewares that share the `profitability` prop (scoped access) and the
+ * `workPlanning` prop (every member's own assignments and days off) per request.
  */
 class ProfitabilityServiceProvider extends ServiceProvider
 {
@@ -44,8 +46,10 @@ class ProfitabilityServiceProvider extends ServiceProvider
 
     public function boot(Router $router): void
     {
-        // The profitability prop is shared per request from this middleware (see its docblock for why).
+        // The profitability and workPlanning props are shared per request from these middlewares (see
+        // their docblocks for why).
         $router->pushMiddlewareToGroup('web', ShareProfitabilityInertiaData::class);
+        $router->pushMiddlewareToGroup('web', ShareWorkPlanningInertiaData::class);
 
         // D-05: one saving listener covers the API, the importers and the Outlook conversion, because all
         // of them end in TimeEntry::save(). Resolved per event so no state outlives an Octane request.
