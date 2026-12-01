@@ -175,6 +175,20 @@ describe('PersonSettingsDialog', () => {
         expect(addNotification).toHaveBeenCalledWith('success', 'Hourly cost added.');
     });
 
+    it('enables Add cost while the amount is still being typed, before the field commits', async () => {
+        mountDialog();
+        await flushPromises();
+        const button = byTestId('profitability-add-cost')[0] as HTMLButtonElement;
+        expect(button.disabled).toBe(true);
+        const input = document.querySelector(
+            '[data-testid="profitability-cost-amount"] input'
+        ) as HTMLInputElement;
+        input.value = '45';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await flushPromises();
+        expect((byTestId('profitability-add-cost')[0] as HTMLButtonElement).disabled).toBe(false);
+    });
+
     it('defaults the effective date to the first day of the current month', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));

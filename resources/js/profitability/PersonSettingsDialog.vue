@@ -85,6 +85,10 @@ function isAmount(value: number | null, max: number): value is number {
 // Hourly cost add row
 const costDate = ref<string | null>(firstDayOfCurrentMonth());
 const costUnits = ref<number | null>(null);
+// The number field only commits its value on blur or Enter, so while the amount is being typed
+// costUnits is still empty. Track the raw text so the button is enabled as soon as there is input;
+// the click blurs the field first, which commits the value before addCost runs.
+const costTyped = ref(false);
 const costError = ref<string | null>(null);
 const costSaving = ref(false);
 
@@ -103,6 +107,7 @@ watch(
     () => {
         costDate.value = firstDayOfCurrentMonth();
         costUnits.value = null;
+        costTyped.value = false;
         costError.value = null;
         weekDate.value = firstDayOfCurrentMonth();
         weekHours.value = DEFAULT_HOURS;
@@ -115,6 +120,15 @@ watch(
 const canAddCost = computed(
     () => pickerDate(costDate.value) !== null && isAmount(costUnits.value, 1000000)
 );
+
+const costButtonEnabled = computed(
+    () => pickerDate(costDate.value) !== null && (canAddCost.value || costTyped.value)
+);
+
+function onCostInput(event: Event) {
+    const target = event.target as HTMLInputElement | null;
+    costTyped.value = (target?.value ?? '').trim() !== '';
+}
 
 const canAddWeek = computed(
     () =>
@@ -137,6 +151,7 @@ async function addCost() {
         });
         toast('admin.toasts.cost_added');
         costUnits.value = null;
+        costTyped.value = false;
         await invalidate();
     } catch (error) {
         const message = firstValidationMessage(error, ['effective_from', 'hourly_cost_cents']);
@@ -295,15 +310,14 @@ const CELL =
                                 @update:model-value="(value) => (costUnits = value ?? null)">
                                 <NumberFieldContent>
                                     <NumberFieldInput
-                                        :aria-label="
-                                            label('admin.settings.dialog.cost_per_hour')
-                                        " />
+                                        :aria-label="label('admin.settings.dialog.cost_per_hour')"
+                                        @input="onCostInput" />
                                 </NumberFieldContent>
                             </NumberField>
                         </div>
                         <SecondaryButton
                             :loading="costSaving"
-                            :disabled="!canAddCost || costSaving"
+                            :disabled="!costButtonEnabled || costSaving"
                             data-testid="profitability-add-cost"
                             @click="addCost">
                             {{ label('admin.settings.dialog.add_cost') }}
