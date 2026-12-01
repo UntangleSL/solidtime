@@ -69,7 +69,7 @@ class AccessScopeTest extends TestCase
         $this->assertTrue($scope->hasMoneyFor($project));
         $this->assertTrue($scope->hasAnyMoney());
         $this->assertTrue($scope->canViewClient($project->client_id));
-        $this->assertSame(['projects', 'clients', 'people', 'settings'], $scope->views());
+        $this->assertSame(['projects', 'clients', 'people', 'occupancy', 'settings'], $scope->views());
     }
 
     #[DataProvider('anyProject')]
@@ -111,7 +111,7 @@ class AccessScopeTest extends TestCase
         $this->assertFalse($scope->canViewClient(self::CLIENT_D));
         $this->assertFalse($scope->canViewProject($sameClient));
         $this->assertFalse($scope->canEditPlan($sameClient));
-        $this->assertSame(['projects'], $scope->views());
+        $this->assertSame(['projects', 'occupancy'], $scope->views());
         $this->assertSame([self::PROJECT_P], $scope->managedProjectIds());
     }
 
@@ -185,7 +185,7 @@ class AccessScopeTest extends TestCase
 
         $this->assertTrue($scope->hasAnyMoney());
         $this->assertFalse($scope->canViewClient(self::CLIENT_D));
-        $this->assertSame(['projects', 'clients'], $scope->views());
+        $this->assertSame(['projects', 'clients', 'occupancy'], $scope->views());
     }
 
     public function test_project_manager_and_account_manager_of_the_same_project_get_everything_on_it(): void
@@ -200,5 +200,50 @@ class AccessScopeTest extends TestCase
         $this->assertTrue($scope->canEditTerms($project));
         $this->assertTrue($scope->hasMoneyFor($project));
         $this->assertFalse($scope->isFull());
+    }
+
+    public function test_occupancy_is_for_full_scope_and_any_project_manager(): void
+    {
+        // Arrange
+        $full = AccessScope::full();
+        $projectManager = new AccessScope(false, [self::PROJECT_P], []);
+        $accountManager = new AccessScope(false, [], [self::CLIENT_C]);
+        $both = new AccessScope(false, [self::PROJECT_P], [self::CLIENT_C]);
+        $none = AccessScope::none();
+
+        // Act & Assert (D-09)
+        $this->assertTrue($full->canViewOccupancy());
+        $this->assertTrue($projectManager->canViewOccupancy());
+        $this->assertFalse($accountManager->canViewOccupancy());
+        $this->assertTrue($both->canViewOccupancy());
+        $this->assertFalse($none->canViewOccupancy());
+        $this->assertNotContains('occupancy', $accountManager->views());
+        $this->assertContains('occupancy', $both->views());
+    }
+
+    public function test_allocations_follow_the_plan_rule(): void
+    {
+        // Arrange
+        $managed = self::project(self::PROJECT_P, self::CLIENT_D);
+        $ofClient = self::project(self::PROJECT_OF_C, self::CLIENT_C);
+        $withoutClient = self::project(self::PROJECT_WITHOUT_CLIENT, null);
+        $full = AccessScope::full();
+        $projectManager = new AccessScope(false, [self::PROJECT_P], []);
+        $accountManager = new AccessScope(false, [], [self::CLIENT_C]);
+
+        // Act & Assert (D-03): Owner and Admin on any project
+        foreach ([$managed, $ofClient, $withoutClient] as $project) {
+            $this->assertTrue($full->canEditAllocations($project));
+        }
+
+        // A project manager on their project only
+        $this->assertTrue($projectManager->canEditAllocations($managed));
+        $this->assertFalse($projectManager->canEditAllocations($ofClient));
+        $this->assertFalse($projectManager->canEditAllocations($withoutClient));
+
+        // An account manager never, not even on their client's project
+        $this->assertFalse($accountManager->canEditAllocations($ofClient));
+        $this->assertFalse($accountManager->canEditAllocations($managed));
+        $this->assertFalse(AccessScope::none()->canEditAllocations($managed));
     }
 }

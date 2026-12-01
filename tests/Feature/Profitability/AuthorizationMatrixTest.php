@@ -107,6 +107,20 @@ class AuthorizationMatrixTest extends TestCaseWithDatabase
     ];
 
     /**
+     * Phase 9 controllers; their routes are covered by PlanningAuthorizationMatrixTest (09-17), never by
+     * this MATRIX. Written as string literals, not ::class, because they land wave by wave (09-06, 09-08,
+     * 09-09, 09-10) after this canary.
+     */
+    public const array PLANNING_CONTROLLERS = [
+        'App\\Profitability\\Http\\Controllers\\HolidayCalendarsController',
+        'App\\Profitability\\Http\\Controllers\\DaysOffController',
+        'App\\Profitability\\Http\\Controllers\\AbsenceOverridesController',
+        'App\\Profitability\\Http\\Controllers\\ProjectAllocationsController',
+        'App\\Profitability\\Http\\Controllers\\OccupancyViewController',
+        'App\\Profitability\\Http\\Controllers\\MyAssignmentsController',
+    ];
+
+    /**
      * Every route served by App\Profitability\Http\Controllers: method, route parameters (route parameter =>
      * fixture key), body (a key of validBody() or null) and the expected status per scope ('ok' is the
      * route's success status, `success`). A new profitability route must get a row here
@@ -565,19 +579,26 @@ class AuthorizationMatrixTest extends TestCaseWithDatabase
 
     public function test_every_profitability_route_is_in_the_matrix(): void
     {
-        // Arrange
+        // Arrange: every route of a profitability controller, minus the declared Phase 9 controllers
         $names = [];
         foreach (Route::getRoutes()->getRoutes() as $route) {
-            if (str_starts_with($route->getActionName(), 'App\\Profitability\\Http\\Controllers\\')) {
-                $names[] = (string) $route->getName();
+            $action = $route->getActionName();
+            if (! str_starts_with($action, 'App\\Profitability\\Http\\Controllers\\')) {
+                continue;
             }
+            $controller = explode('@', $action, 2)[0];
+            if (in_array($controller, self::PLANNING_CONTROLLERS, true)) {
+                continue;
+            }
+            $names[] = (string) $route->getName();
         }
         sort($names);
         $expected = array_keys(self::MATRIX);
         sort($expected);
 
-        // Assert
-        $this->assertSame($expected, $names, 'A new profitability route needs a MATRIX row with its status for every scope');
+        // Assert: a route of any profitability controller that is neither behind a MATRIX row nor one of
+        // PLANNING_CONTROLLERS lands in $names and breaks this equality, so an undeclared controller fails
+        $this->assertSame($expected, $names, 'A new profitability route needs a MATRIX row with its status for every scope, or a controller declared in PLANNING_CONTROLLERS');
         $this->assertCount(19, $names);
         foreach (self::MATRIX as $name => $row) {
             $this->assertSame(self::SCOPES, array_keys($row['expect']), $name.' must name every scope in order');
