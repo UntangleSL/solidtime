@@ -97,7 +97,7 @@ class PageAccessTest extends TestCaseWithDatabase
         $assignment->save();
     }
 
-    public function test_owner_and_admin_get_the_page_with_all_four_views(): void
+    public function test_owner_and_admin_get_the_page_with_all_five_views(): void
     {
         foreach ([Role::Owner, Role::Admin] as $role) {
             // Arrange
@@ -108,7 +108,7 @@ class PageAccessTest extends TestCaseWithDatabase
             $prop = $this->pageProp($this->getPage());
 
             // Assert
-            $this->assertSame(['projects', 'clients', 'people', 'settings'], $prop['views'], $role->value);
+            $this->assertSame(['projects', 'clients', 'people', 'occupancy', 'settings'], $prop['views'], $role->value);
             $this->assertSame(url('profitability/organizations/'.$data->organization->getKey()), $prop['organization_url']);
             $labels = $this->labels($prop);
             $this->assertArrayHasKey('money', $labels);
@@ -146,7 +146,7 @@ class PageAccessTest extends TestCaseWithDatabase
         $prop = $this->pageProp($this->getPage());
 
         // Assert
-        $this->assertSame(['projects'], $prop['views']);
+        $this->assertSame(['projects', 'occupancy'], $prop['views']);
         $labels = $this->labels($prop);
         $this->assertArrayNotHasKey('money', $labels);
         $this->assertArrayNotHasKey('admin', $labels);

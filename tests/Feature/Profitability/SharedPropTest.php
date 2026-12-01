@@ -104,7 +104,7 @@ class SharedPropTest extends TestCaseWithDatabase
         $this->assertSame([
             'enabled' => true,
             'url' => url('profitability'),
-            'views' => ['projects', 'clients', 'people', 'settings'],
+            'views' => ['projects', 'clients', 'people', 'occupancy', 'settings'],
             'labels' => ['nav' => 'Profitability'],
         ], $prop);
     }
