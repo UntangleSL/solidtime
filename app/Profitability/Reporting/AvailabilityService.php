@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Profitability\Reporting;
+
+use App\Models\Organization;
+use App\Profitability\Absence\AbsenceLoader;
+use App\Profitability\Absence\AbsenceResolver;
+use App\Profitability\Models\MemberWorkWeek;
+use Carbon\CarbonImmutable;
+use InvalidArgumentException;
+
+/**
+ * The one availability pipeline of the profitability module (D-07, D-08, D-12): every figure of available
+ * hours (People view chargeability, Occupancy, the allocation check, the dashboard) comes from here, so
+ * the tabs can never disagree.
+ *
+ *   gross     = AvailableHoursCalculator over the range (dated working week, Monday to Friday)
+ *   available = the same with the absent dates of AbsenceResolver skipped (holidays of the person's
+ *               calendar plus days off, corrected by the Admin overrides)
+ *
+ * A member without a working week in force has null for both (D-12). Time logged on absence projects is
+ * never read here: the calendar is the single source of absence (D-08).
+ *
+ * Set-based: one member_work_weeks query and one AbsenceLoader call (three queries) for all the members,
+ * never one query per member or per month. Hours only, no cost is read. The caller gates access.
+ */
+class AvailabilityService
+{
+    public function __construct(private readonly AbsenceLoader $loader) {}
+
+    /**
+     * Gross and available seconds per member over an inclusive local date range.
+     *
+     * @param  list<string>  $memberIds
+     * @return array<string, array{gross_seconds: int|null, available_seconds: int|null}> every requested member is present
+     */
+    public function rangeFor(Organization $organization, array $memberIds, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $workWeeks = $this->workWeeks($organization, $memberIds);
+        $absence = $this->loader->forMembers($organization->getKey(), $memberIds, $from, $to);
+        $fromDate = $from->format('Y-m-d');
+        $toDate = $to->format('Y-m-d');
+
+        $result = [];
+        foreach ($memberIds as $memberId) {
+            $weeks = $workWeeks[$memberId] ?? [];
+            $gross = AvailableHoursCalculator::availableSeconds($weeks, $from, $to);
+            $available = null;
+            if ($gross !== null) {
+                $inputs = $absence[$memberId] ?? ['holidays' => [], 'days_off' => [], 'works' => [], 'extra' => []];
+                $absent = AbsenceResolver::absentDates($inputs['holidays'], $inputs['days_off'], $inputs['works'], $inputs['extra'], $fromDate, $toDate);
+                $available = AvailableHoursCalculator::availableSeconds($weeks, $from, $to, $absent);
+            }
+
+            $result[$memberId] = ['gross_seconds' => $gross, 'available_seconds' => $available];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Available seconds per member and calendar month (Occupancy, the allocation check). One work-week
+     * query and one loader call over the whole window, then the resolver and calculator per month.
+     *
+     * @param  list<string>  $memberIds
+     * @param  list<string>  $months  any date inside each month (Y-m-d), usually the first
+     * @return array<string, array<string, int|null>> member id => month (Y-m-01) => available seconds, null without a working week that month (D-12)
+     */
+    public function monthsFor(Organization $organization, array $memberIds, array $months): array
+    {
+        $starts = [];
+        foreach ($months as $month) {
+            $start = $this->date($month)->startOfMonth();
+            $starts[$start->format('Y-m-d')] = $start;
+        }
+        ksort($starts);
+
+        $result = [];
+        foreach ($memberIds as $memberId) {
+            $result[$memberId] = [];
+        }
+        if ($memberIds === [] || $starts === []) {
+            return $result;
+        }
+
+        $windowFrom = $starts[array_key_first($starts)];
+        $windowTo = $starts[array_key_last($starts)]->endOfMonth()->startOfDay();
+        $workWeeks = $this->workWeeks($organization, $memberIds);
+        $absence = $this->loader->forMembers($organization->getKey(), $memberIds, $windowFrom, $windowTo);
+
+        foreach ($memberIds as $memberId) {
+            $weeks = $workWeeks[$memberId] ?? [];
+            $inputs = $absence[$memberId] ?? ['holidays' => [], 'days_off' => [], 'works' => [], 'extra' => []];
+            foreach ($starts as $key => $from) {
+                $to = $from->endOfMonth()->startOfDay();
+                $absent = AbsenceResolver::absentDates($inputs['holidays'], $inputs['days_off'], $inputs['works'], $inputs['extra'], $key, $to->format('Y-m-d'));
+                $result[$memberId][$key] = AvailableHoursCalculator::availableSeconds($weeks, $from, $to, $absent);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The weekdays of an inclusive range a member is absent because of a marked day off or an Admin "extra
+     * day off" override, less the days a "works" override makes working. Holidays are not counted
+     * (D-14, Assumption A8: "Days off this month").
+     */
+    public function daysOffCount(Organization $organization, string $memberId, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $inputs = $this->loader->forMembers($organization->getKey(), [$memberId], $from, $to)[$memberId]
+            ?? ['holidays' => [], 'days_off' => [], 'works' => [], 'extra' => []];
+
+        return count(AbsenceResolver::absentDates([], $inputs['days_off'], $inputs['works'], $inputs['extra'], $from->format('Y-m-d'), $to->format('Y-m-d')));
+    }
+
+    /**
+     * A Y-m-d string as midnight UTC; the month keys are plain calendar dates.
+     */
+    private function date(string $value): CarbonImmutable
+    {
+        return CarbonImmutable::createFromFormat('!Y-m-d', substr($value, 0, 10), 'UTC')
+            ?: throw new InvalidArgumentException('Invalid month: '.$value);
+    }
+
+    /**
+     * The dated working weeks of the members, oldest first, in one query.
+     *
+     * @param  list<string>  $memberIds
+     * @return array<string, list<array{effective_from: CarbonImmutable, weekly_seconds: int}>>
+     */
+    private function workWeeks(Organization $organization, array $memberIds): array
+    {
+        /** @var array<string, list<array{effective_from: CarbonImmutable, weekly_seconds: int}>> $workWeeks */
+        $workWeeks = [];
+        MemberWorkWeek::query()
+            ->where('organization_id', '=', $organization->getKey())
+            ->whereIn('member_id', $memberIds)
+            ->orderBy('effective_from')
+            ->get(['member_id', 'effective_from', 'weekly_seconds'])
+            ->each(function (MemberWorkWeek $week) use (&$workWeeks): void {
+                $workWeeks[$week->member_id][] = [
+                    'effective_from' => $week->effective_from,
+                    'weekly_seconds' => $week->weekly_seconds,
+                ];
+            });
+
+        return $workWeeks;
+    }
+}

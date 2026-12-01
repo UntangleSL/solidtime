@@ -17,7 +17,9 @@ use Illuminate\Support\Str;
  * up to now, and every sum is exact and rounded once.
  *
  * - absence_seconds: work time on a marked absence project (profitability_absence_projects), whatever
- *   its billable flag; it lowers available hours (D-06). Projects are matched by id only, never by name.
+ *   its billable flag. It is returned only so it stays out of internal and billable time and keeps a
+ *   placeholder listed; it never changes availability, which comes from the holiday calendar and days
+ *   off through AvailabilityService (D-08). Projects are matched by id only, never by name.
  * - billable_seconds: billable work time on any other project.
  * - internal_seconds: non-billable work time that is not absence, with or without a project. It is
  *   neither billable nor deducted, so it lowers chargeability (intended, RESEARCH Chargeability).
