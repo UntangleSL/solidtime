@@ -6,12 +6,21 @@ import { Badge, Button, CardTitle } from '@/packages/ui/src';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/packages/ui/src/select';
+import {
     Tooltip,
     TooltipContent,
     TooltipProvider,
     TooltipTrigger,
 } from '@/packages/ui/src/tooltip';
 import { capitalizeFirstLetter } from '@/utils/format';
+import { useNotificationsStore } from '@/utils/notification';
+import { useAssignPersonCalendar, useCalendarsQuery, type CalendarRow } from './calendarsApi';
 import PersonSettingsDialog from './PersonSettingsDialog.vue';
 import { readQueryParam, replaceQueryParam, t, useProfitabilityProps } from './labels';
 import { usePeopleSettingsQuery, useSettingsFormat, type SettingsPerson } from './settingsApi';
@@ -43,6 +52,66 @@ function edit(person: SettingsPerson) {
 function closeDialog() {
     selectedId.value = null;
     replaceQueryParam('member', null);
+}
+
+// Holiday calendar per person (UI-D20, D-05, D-13): an inline select that saves on change. "No
+// calendar" is a legal state (the person simply has no holidays), so it stays neutral: no amber icon
+// and no "Not set". Reka's Select needs a non-empty value, hence the sentinel for "No calendar".
+const NO_CALENDAR = 'none';
+const calendarsQuery = useCalendarsQuery();
+const calendars = computed<CalendarRow[]>(() => calendarsQuery.data.value?.calendars ?? []);
+const hasCalendars = computed(() => calendars.value.length > 0);
+const calendarOf = computed(() => {
+    const links = new Map<string, string | null>();
+    for (const link of calendarsQuery.data.value?.member_calendars ?? []) {
+        links.set(link.member_id, link.calendar_id);
+    }
+    return links;
+});
+
+// The value chosen while its request runs; cleared once the server answers (a success refetches the
+// calendars first, so the select never flickers back; an error returns to the server value).
+const pendingCalendar = ref<Record<string, string | null>>({});
+const assignCalendar = useAssignPersonCalendar();
+
+function isSavingCalendar(memberId: string): boolean {
+    return Object.prototype.hasOwnProperty.call(pendingCalendar.value, memberId);
+}
+
+function currentCalendar(memberId: string): string | null {
+    if (isSavingCalendar(memberId)) return pendingCalendar.value[memberId] ?? null;
+    const calendarId = calendarOf.value.get(memberId) ?? null;
+    return calendars.value.some((calendar) => calendar.id === calendarId) ? calendarId : null;
+}
+
+function calendarValue(memberId: string): string | undefined {
+    if (!hasCalendars.value) return undefined;
+    return currentCalendar(memberId) ?? NO_CALENDAR;
+}
+
+function withoutPending(memberId: string) {
+    const next = { ...pendingCalendar.value };
+    delete next[memberId];
+    pendingCalendar.value = next;
+}
+
+// The PUT names the row's member id from the server list (T-09-35).
+async function changeCalendar(person: SettingsPerson, value: unknown) {
+    if (typeof value !== 'string' || isSavingCalendar(person.member_id)) return;
+    const calendarId = value === NO_CALENDAR ? null : value;
+    if (calendarId === currentCalendar(person.member_id)) return;
+    pendingCalendar.value = { ...pendingCalendar.value, [person.member_id]: calendarId };
+    try {
+        await assignCalendar.mutateAsync({ memberId: person.member_id, calendarId });
+        useNotificationsStore().addNotification(
+            'success',
+            label('admin.calendars.toasts.person_updated')
+        );
+    } catch {
+        useNotificationsStore().addNotification('error', label('common.save_error'));
+    } finally {
+        withoutPending(person.member_id);
+    }
 }
 
 const WARNING = 'text-amber-800 dark:text-amber-400';
@@ -91,6 +160,9 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                             </th>
                             <th :class="HEAD">
                                 {{ label('admin.settings.people_columns.since') }}
+                            </th>
+                            <th :class="HEAD">
+                                {{ label('admin.calendars.person_column') }}
                             </th>
                             <th class="w-14"></th>
                         </tr>
@@ -177,6 +249,64 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                                 <template v-if="person.since">{{
                                     format.date(person.since)
                                 }}</template>
+                            </td>
+                            <td :class="CELL">
+                                <Tooltip :disabled="hasCalendars">
+                                    <TooltipTrigger as-child>
+                                        <span
+                                            class="inline-flex"
+                                            :tabindex="hasCalendars ? undefined : 0"
+                                            data-testid="profitability-settings-calendar-cell">
+                                            <Select
+                                                :model-value="calendarValue(person.member_id)"
+                                                :disabled="
+                                                    !hasCalendars ||
+                                                    isSavingCalendar(person.member_id)
+                                                "
+                                                @update:model-value="
+                                                    changeCalendar(person, $event)
+                                                ">
+                                                <SelectTrigger
+                                                    size="sm"
+                                                    :class="[
+                                                        'w-44',
+                                                        currentCalendar(person.member_id) === null
+                                                            ? 'text-text-secondary'
+                                                            : 'text-text-primary',
+                                                    ]"
+                                                    :aria-label="
+                                                        label(
+                                                            'admin.calendars.person_select_aria',
+                                                            { name: person.name }
+                                                        )
+                                                    "
+                                                    data-testid="profitability-settings-person-calendar">
+                                                    <SelectValue
+                                                        class="truncate"
+                                                        :placeholder="
+                                                            label('admin.calendars.no_calendar')
+                                                        " />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem
+                                                        :value="NO_CALENDAR"
+                                                        class="text-text-secondary">
+                                                        {{ label('admin.calendars.no_calendar') }}
+                                                    </SelectItem>
+                                                    <SelectItem
+                                                        v-for="calendar in calendars"
+                                                        :key="calendar.id"
+                                                        :value="calendar.id">
+                                                        {{ calendar.name }}
+                                                    </SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </span>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
+                                        {{ label('admin.calendars.create_first') }}
+                                    </TooltipContent>
+                                </Tooltip>
                             </td>
                             <td :class="[CELL, 'text-right']">
                                 <Button
