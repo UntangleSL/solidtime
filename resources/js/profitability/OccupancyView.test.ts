@@ -515,4 +515,191 @@ describe('OccupancyView', () => {
         expect(text('profitability-occupancy-no-working-week')).toBe('No working week');
         expect(query('profitability-occupancy-set-in-settings')).toBeNull();
     });
+
+    it('first load: a busy spinner card and -- in every KPI tile, no table', async () => {
+        share();
+        axiosGet.mockReturnValue(new Promise(() => {}));
+        mountView();
+        await settle();
+
+        const loading = query('profitability-occupancy-loading');
+        expect(loading?.getAttribute('aria-busy')).toBe('true');
+        expect(loading?.className).toContain('py-12');
+        const values = Array.from(document.body.querySelectorAll('dd')).map((dd) =>
+            clean(dd.textContent)
+        );
+        expect(values).toEqual(['--', '--', '--', '--']);
+        expect(query('profitability-occupancy-kpi-over-icon')).toBeNull();
+        expect(query('profitability-occupancy-table')).toBeNull();
+        expect(query('profitability-occupancy-kpi-caption')).toBeNull();
+    });
+
+    it('shows the load error with Try again, which refetches', async () => {
+        share();
+        axiosGet.mockRejectedValue(new Error('network'));
+        mountView();
+        // The query retries once after 300 ms before it reports the error
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await settle();
+
+        expect(text('profitability-occupancy-error')).toContain('Couldn’t load');
+        expect(query('profitability-occupancy-table')).toBeNull();
+        expect(document.body.querySelectorAll('dd')).toHaveLength(0);
+
+        axiosGet.mockReset();
+        respond([person()]);
+        (query('profitability-occupancy-retry') as HTMLElement).click();
+        await settle();
+        expect(axiosGet).toHaveBeenCalledTimes(1);
+        expect(query('profitability-occupancy-error')).toBeNull();
+        expect(all('profitability-occupancy-row')).toHaveLength(1);
+    });
+
+    it('empty for an Owner: heading, the admin body and Go to Settings', async () => {
+        share('owner');
+        respond(
+            [
+                person({ months: months(MONTHS.map(() => ({ available_seconds: null }))) }),
+                person({
+                    member_id: 'm-2',
+                    name: 'Bo',
+                    months: months(MONTHS.map(() => ({ available_seconds: null }))),
+                }),
+            ],
+            { available_seconds: 0, assigned_seconds: 0, free_seconds: 0, over_count: 0 }
+        );
+        mountView();
+        await settle();
+
+        const empty = query('profitability-occupancy-empty') as HTMLElement;
+        expect(empty.className).toContain('py-12');
+        expect(clean(empty.querySelector('p')?.textContent)).toBe('No one to show yet');
+        expect(text('profitability-occupancy-empty-body')).toBe(
+            'Set each person’s working week in Settings to see their available hours.'
+        );
+        const link = query('profitability-occupancy-go-to-settings');
+        expect(link?.textContent?.trim()).toBe('Go to Settings');
+        const href = new URL(link?.getAttribute('href') ?? '', 'https://app.example.test');
+        expect(href.searchParams.get('view')).toBe('settings');
+        expect(href.searchParams.get('member')).toBeNull();
+        expect(query('profitability-occupancy-table')).toBeNull();
+    });
+
+    it('empty for a project manager: the PM body and no link', async () => {
+        share('pm');
+        respond([person({ months: months(MONTHS.map(() => ({ available_seconds: null }))) })], {
+            over_count: 0,
+        });
+        mountView();
+        await settle();
+
+        expect(query('profitability-occupancy-empty')).not.toBeNull();
+        expect(text('profitability-occupancy-empty-body')).toBe(
+            'An Admin sets each person’s working week.'
+        );
+        expect(query('profitability-occupancy-go-to-settings')).toBeNull();
+    });
+
+    it('populated with nobody over: the over tile shows 0 without the icon', async () => {
+        share();
+        respond([person()], { over_count: 0 });
+        mountView();
+        await settle();
+
+        expect(text('profitability-occupancy-kpi-over')).toBe('0');
+        expect(query('profitability-occupancy-kpi-over-icon')).toBeNull();
+        expect(all('profitability-occupancy-row-flag')).toHaveLength(0);
+        expect(all('profitability-occupancy-row')).toHaveLength(1);
+    });
+
+    it('moves six months forward, keeps the rows while refetching and writes ?from=', async () => {
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+
+        let resolveNext: (value: unknown) => void = () => {};
+        axiosGet.mockReturnValueOnce(new Promise((resolve) => (resolveNext = resolve)));
+        (query('profitability-occupancy-next') as HTMLElement).click();
+        await settle();
+
+        expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2027-09' },
+        });
+        expect(new URL(window.location.href).searchParams.get('from')).toBe('2027-09');
+        // Refetch: the previous window stays, the toolbar spinner shows, no loading card
+        expect(all('profitability-occupancy-row')).toHaveLength(1);
+        expect(query('profitability-occupancy-refreshing')).not.toBeNull();
+        expect(query('profitability-occupancy-loading')).toBeNull();
+
+        const next = [
+            '2027-09-01',
+            '2027-10-01',
+            '2027-11-01',
+            '2027-12-01',
+            '2028-01-01',
+            '2028-02-01',
+        ];
+        resolveNext({
+            data: {
+                data: [
+                    person({
+                        months: next.map((month) => ({
+                            month,
+                            available_seconds: 120 * H,
+                            assigned_seconds: 0,
+                            logged_seconds: null,
+                        })),
+                    }),
+                ],
+                meta: {
+                    from: '2027-09',
+                    months: next,
+                    current_month: '2027-03-01',
+                    today: '2027-03-15',
+                    kpi: {
+                        available_seconds: 120 * H,
+                        assigned_seconds: 0,
+                        free_seconds: 120 * H,
+                        over_count: 0,
+                    },
+                },
+            },
+        });
+        await settle();
+
+        expect(query('profitability-occupancy-refreshing')).toBeNull();
+        expect(text('profitability-occupancy-window')).toBe('Sep 2027 – Feb 2028');
+        expect(text('profitability-occupancy-kpi-caption')).toBe('Figures for Sep 2027.');
+        expect(all('profitability-occupancy-logged')).toHaveLength(0);
+        // Off-window: "This month" goes back to the server's current month
+        const thisMonth = query('profitability-occupancy-this-month') as HTMLElement;
+        expect(thisMonth.textContent?.trim()).toBe('This month');
+        respond([person()]);
+        thisMonth.click();
+        await settle();
+        expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2027-03' },
+        });
+        expect(query('profitability-occupancy-this-month')).toBeNull();
+    });
+
+    it('starts from a valid ?from= and ignores a malformed one', async () => {
+        window.history.replaceState(null, '', '/profitability?view=occupancy&from=2026-12');
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2026-12' },
+        });
+
+        wrapper?.unmount();
+        axiosGet.mockReset();
+        window.history.replaceState(null, '', '/profitability?view=occupancy&from=2026-13');
+        respond([person()]);
+        mountView();
+        await settle();
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, undefined);
+    });
 });
