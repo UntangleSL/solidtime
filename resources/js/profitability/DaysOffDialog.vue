@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Plus, Trash2 } from '@lucide/vue';
-import { Button } from '@/packages/ui/src';
+import { Info, Plus, Trash2 } from '@lucide/vue';
+import { Badge, Button } from '@/packages/ui/src';
 import DialogModal from '@/packages/ui/src/DialogModal.vue';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
 import DatePicker from '@/packages/ui/src/Input/DatePicker.vue';
-import { FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/packages/ui/src/field';
+import {
+    FieldDescription,
+    FieldError,
+    FieldLabel,
+    FieldLegend,
+    FieldSet,
+} from '@/packages/ui/src/field';
 import {
     Select,
     SelectContent,
@@ -14,22 +20,33 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/packages/ui/src/select';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/packages/ui/src/tooltip';
 import { useNotificationsStore } from '@/utils/notification';
+import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
+import { getCurrentOrganizationId } from '@/utils/useUser';
 import { t, useWorkPlanningProps } from './labels';
 import {
+    formatDayDate,
     formatDayRange,
     nextWorkingDay,
+    overAllocatedLines,
     pickerValue,
     useAddDaysOff,
     useDaysOffQuery,
     useRemoveDaysOff,
     type DaysOffRange,
 } from './daysOffApi';
-import { pickerDate } from './settingsApi';
+import { pickerDate, validationErrors } from './settingsApi';
 
 // Days off dialog (UI-SPEC Surface 4, D-06, D-10, PEOP-03, PEOP-06): "My days off" for every member,
 // opened from the Dashboard card. Whole-day ranges, no approval; each add and each delete saves on its
-// own with its own toast (UI-D26). Removal is not confirmed: adding the range again undoes it.
+// own with its own toast (UI-D26). Removal is not confirmed: adding the range again undoes it. A save
+// that leaves months over-allocated keeps every assignment and only says so (D-04).
 const props = defineProps<{
     show: boolean;
     mode: 'self' | 'admin';
@@ -48,6 +65,7 @@ function label(path: string, params?: Record<string, string | number>): string {
     return t(workPlanning.value.labels ?? null, path, params);
 }
 
+const isAdmin = computed(() => props.mode === 'admin');
 const memberKey = computed(() => 'me');
 const daysOffUrl = computed(() => workPlanning.value.urls?.days_off ?? null);
 
@@ -57,6 +75,8 @@ const year = ref<number | null>(null);
 const daysOffQuery = useDaysOffQuery(daysOffUrl, year, memberKey);
 const payload = computed(() => daysOffQuery.data.value ?? null);
 const today = computed(() => payload.value?.meta.today ?? null);
+const { organization } = useOrganizationQuery(getCurrentOrganizationId() ?? '');
+const numberFormat = computed(() => organization.value?.number_format ?? null);
 const shownYear = computed(() => year.value ?? payload.value?.meta.year ?? null);
 
 // Previous, current and next year around the server's today, never the browser clock.
@@ -104,12 +124,25 @@ watch(from, (value) => {
 watch(
     () => props.show,
     (open) => {
+        clearMessages();
         if (open) resetDates();
     }
 );
 
 const addDaysOff = useAddDaysOff(daysOffUrl);
 const removeDaysOff = useRemoveDaysOff(daysOffUrl);
+
+// 422 message under the add row, and the non-blocking availability notice of the last add.
+const addError = ref<string | null>(null);
+const notice = ref<string[]>([]);
+
+function showNotice(overAllocated: unknown) {
+    notice.value = overAllocatedLines(
+        overAllocated,
+        (params) => label('days_off.over_allocated_notice', params),
+        numberFormat.value
+    );
+}
 
 const canAdd = computed(() => pickerDate(from.value) !== null && pickerDate(to.value) !== null);
 const adding = computed(() => addDaysOff.isPending.value);
@@ -122,12 +155,21 @@ async function add() {
     const startsOn = pickerDate(from.value);
     const endsOn = pickerDate(to.value);
     if (startsOn === null || endsOn === null || adding.value) return;
+    addError.value = null;
+    notice.value = [];
     try {
-        await addDaysOff.mutateAsync({ starts_on: startsOn, ends_on: endsOn });
+        const result = await addDaysOff.mutateAsync({ starts_on: startsOn, ends_on: endsOn });
         toast('success', label('days_off.toasts.added'));
-    } catch {
-        // The typed dates stay so the user can try again.
-        toast('error', label('days_off.save_error'));
+        showNotice(result.overAllocated);
+    } catch (error) {
+        // The typed dates stay so the user can correct them or try again.
+        const fields = validationErrors(error);
+        const message = fields?.starts_on ?? fields?.ends_on ?? null;
+        if (message !== null) {
+            addError.value = message;
+        } else {
+            toast('error', label('days_off.save_error'));
+        }
     }
 }
 
@@ -142,23 +184,51 @@ async function remove(row: DaysOffRange) {
 
 interface ListRow {
     key: string;
+    startsOn: string;
+    endsOn: string;
     range: string;
     workingDays: number;
     past: boolean;
-    source: DaysOffRange;
+    /** The member's own range (removable); null for an Admin's "Extra days off" (read-only). */
+    source: DaysOffRange | null;
 }
 
+// Own ranges and, in self mode, the Admin's extra days off in one ascending list. In admin mode the
+// payload has no admin rows: the Admin sees them in Overrides, never twice.
 const rows = computed<ListRow[]>(() => {
     const data = payload.value;
     if (data === null) return [];
-    return data.days_off.map((row) => ({
+    const own = data.days_off.map((row) => ({
         key: row.id,
-        range: formatDayRange(row.starts_on, row.ends_on),
+        startsOn: row.starts_on,
+        endsOn: row.ends_on,
+        source: row as DaysOffRange | null,
         workingDays: row.working_days,
-        past: row.ends_on < data.meta.today,
-        source: row,
     }));
+    const adminSet = isAdmin.value
+        ? []
+        : data.admin_days_off.map((row, index) => ({
+              key: `admin-${index}-${row.starts_on}`,
+              startsOn: row.starts_on,
+              endsOn: row.ends_on,
+              source: null,
+              workingDays: row.working_days,
+          }));
+    return [...own, ...adminSet]
+        .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.endsOn.localeCompare(b.endsOn))
+        .map((row) => ({
+            ...row,
+            range: formatDayRange(row.startsOn, row.endsOn),
+            past: row.endsOn < data.meta.today,
+        }));
 });
+
+const holidays = computed(() =>
+    (payload.value?.holidays ?? []).map((holiday) => ({
+        ...holiday,
+        label: formatDayDate(holiday.date),
+    }))
+);
 
 const loading = computed(() => daysOffQuery.isLoading.value && payload.value === null);
 const failed = computed(() => daysOffQuery.isError.value && payload.value === null);
@@ -167,7 +237,13 @@ function retry() {
     void daysOffQuery.refetch();
 }
 
+function clearMessages() {
+    addError.value = null;
+    notice.value = [];
+}
+
 function close() {
+    clearMessages();
     emit('close');
 }
 </script>
@@ -252,8 +328,27 @@ function close() {
                                 {{ label('days_off.add') }}
                             </SecondaryButton>
                         </div>
+                        <FieldError v-if="addError" data-testid="profitability-days-off-add-error">
+                            {{ addError }}
+                        </FieldError>
+                        <div
+                            v-if="notice.length > 0"
+                            role="status"
+                            class="flex items-start gap-2 text-sm text-text-secondary"
+                            data-testid="profitability-days-off-notice">
+                            <Info class="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div class="space-y-1">
+                                <p
+                                    v-for="line in notice"
+                                    :key="line"
+                                    class="tabular-nums"
+                                    data-testid="profitability-days-off-notice-line">
+                                    {{ line }}
+                                </p>
+                            </div>
+                        </div>
                         <FieldDescription class="text-text-secondary">
-                            {{ label('days_off.helper_self') }}
+                            {{ label(isAdmin ? 'days_off.helper_admin' : 'days_off.helper_self') }}
                         </FieldDescription>
                         <p
                             v-if="rows.length === 0"
@@ -280,7 +375,14 @@ function close() {
                                         {{ label('days_off.working_days', { n: row.workingDays }) }}
                                     </p>
                                 </div>
+                                <Badge
+                                    v-if="row.source === null"
+                                    class="shrink-0"
+                                    data-testid="profitability-days-off-admin-badge">
+                                    {{ label('days_off.admin_badge') }}
+                                </Badge>
                                 <Button
+                                    v-else
                                     variant="ghost"
                                     size="icon"
                                     type="button"
@@ -292,6 +394,67 @@ function close() {
                                     @click="remove(row.source)">
                                     <Trash2 class="size-4" aria-hidden="true" />
                                 </Button>
+                            </li>
+                        </ul>
+                    </FieldSet>
+
+                    <FieldSet class="gap-3" data-testid="profitability-days-off-holidays">
+                        <FieldLegend variant="legend" class="mb-0 text-text-primary">
+                            {{ label('days_off.holidays_legend', { year: shownYear ?? '' }) }}
+                        </FieldLegend>
+                        <p
+                            v-if="holidays.length === 0"
+                            class="text-sm text-text-secondary"
+                            data-testid="profitability-days-off-holidays-empty">
+                            {{
+                                label(
+                                    isAdmin
+                                        ? 'days_off.holidays_empty_admin'
+                                        : 'days_off.holidays_empty_self'
+                                )
+                            }}
+                        </p>
+                        <ul v-else>
+                            <li
+                                v-for="holiday in holidays"
+                                :key="holiday.date"
+                                class="flex items-center gap-3 py-2 border-t border-row-separator"
+                                data-testid="profitability-days-off-holiday">
+                                <span
+                                    class="w-36 shrink-0 text-base text-text-primary tabular-nums">
+                                    {{ holiday.label }}
+                                </span>
+                                <span
+                                    class="min-w-0 flex-1 truncate text-base text-text-primary"
+                                    :title="holiday.name">
+                                    {{ holiday.name }}
+                                </span>
+                                <TooltipProvider v-if="holiday.works" :delay-duration="300">
+                                    <Tooltip>
+                                        <TooltipTrigger as-child>
+                                            <span
+                                                tabindex="0"
+                                                class="shrink-0"
+                                                data-testid="profitability-days-off-working-day">
+                                                <Badge>
+                                                    {{ label('days_off.working_day_badge') }}
+                                                </Badge>
+                                            </span>
+                                        </TooltipTrigger>
+                                        <TooltipContent
+                                            data-testid="profitability-days-off-working-day-tooltip">
+                                            <p class="max-w-xs">
+                                                {{
+                                                    label(
+                                                        isAdmin
+                                                            ? 'days_off.working_day_tooltip_admin'
+                                                            : 'days_off.working_day_tooltip_self'
+                                                    )
+                                                }}
+                                            </p>
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </TooltipProvider>
                             </li>
                         </ul>
                     </FieldSet>

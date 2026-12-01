@@ -9,6 +9,7 @@ import {
     formatDayDate,
     formatDayRange,
     nextWorkingDay,
+    overAllocatedLines,
     overridesQueryKey,
     parseDaysOff,
     parseOverAllocated,
@@ -142,6 +143,38 @@ describe('parsers', () => {
         ).toEqual(['2027-08-01', '2027-09-01']);
         expect(parseOverAllocated({ over_allocated: [] })).toEqual([]);
         expect(parseOverAllocated(undefined)).toEqual([]);
+    });
+});
+
+describe('over-allocation notice', () => {
+    const notice = (params: { month: string; assigned: string; available: string }) =>
+        `${params.month} is now over-allocated: ${params.assigned} assigned, ${params.available} available.`;
+
+    it('writes one line per month with the month and both figures in hours', () => {
+        const meta = {
+            over_allocated: [
+                { month: '2027-09-01', assigned_seconds: 576000, available_seconds: 504000 },
+                { month: '2027-08-01', assigned_seconds: 4464000, available_seconds: 45000 },
+            ],
+        };
+        expect(overAllocatedLines(meta, notice, 'comma-point')).toEqual([
+            'Aug 2027 is now over-allocated: 1,240 h assigned, 12.5 h available.',
+            'Sep 2027 is now over-allocated: 160 h assigned, 140 h available.',
+        ]);
+    });
+
+    it('accepts the parsed list of a save result', () => {
+        expect(
+            overAllocatedLines(
+                [{ month: '2027-09-01', assigned_seconds: 576000, available_seconds: 0 }],
+                notice
+            )
+        ).toEqual(['Sep 2027 is now over-allocated: 160 h assigned, 0 h available.']);
+    });
+
+    it('has no lines when nothing became over-allocated', () => {
+        expect(overAllocatedLines({ over_allocated: [] }, notice)).toEqual([]);
+        expect(overAllocatedLines(null, notice)).toEqual([]);
     });
 });
 

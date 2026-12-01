@@ -267,3 +267,151 @@ describe('DaysOffDialog, self mode', () => {
         expect(dialog.emitted('close')).toHaveLength(1);
     });
 });
+
+describe('DaysOffDialog, holidays, Admin decisions and notices', () => {
+    it('lists an Admin’s extra days off read-only with the badge, no delete and no note', async () => {
+        axiosGet.mockResolvedValue({
+            data: selfPayload({
+                admin_days_off: [
+                    { starts_on: '2027-05-03', ends_on: '2027-05-04', working_days: 2 },
+                ],
+            }),
+        });
+        mountDialog();
+        await flushPromises();
+        const rows = byTestId('profitability-days-off-row');
+        expect(rows).toHaveLength(3);
+        const adminRow = rows[1] as HTMLElement;
+        expect(adminRow.textContent).toContain('Mon 3 May – Tue 4 May 2027');
+        expect(adminRow.textContent).toContain('Set by an Admin');
+        expect(adminRow.textContent).toContain('Working days: 2');
+        expect(adminRow.querySelector('[data-testid="profitability-days-off-remove"]')).toBeNull();
+        expect(byTestId('profitability-days-off-remove')).toHaveLength(2);
+        expect(byTestId('profitability-days-off-admin-badge')).toHaveLength(1);
+    });
+
+    it('lists the calendar’s holidays with the Working day badge and its tooltip', async () => {
+        axiosGet.mockResolvedValue({
+            data: selfPayload({
+                holidays: [
+                    { date: '2027-01-01', name: 'New Year', works: true },
+                    { date: '2027-12-25', name: 'Christmas', works: false },
+                ],
+            }),
+        });
+        mountDialog();
+        await flushPromises();
+        expect(document.body.textContent).toContain('Holidays in 2027');
+        const holidays = byTestId('profitability-days-off-holiday');
+        expect(holidays).toHaveLength(2);
+        expect(holidays[0]?.textContent).toContain('Fri 1 Jan 2027');
+        expect(holidays[0]?.textContent).toContain('New Year');
+        expect(holidays[0]?.textContent).toContain('Working day');
+        expect(holidays[1]?.textContent).not.toContain('Working day');
+
+        const trigger = one('profitability-days-off-working-day');
+        trigger.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        trigger.focus();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await flushPromises();
+        expect(one('profitability-days-off-working-day-tooltip').textContent).toContain(
+            daysOffLabels.working_day_tooltip_self
+        );
+    });
+
+    it('tells a member without a holiday calendar to ask an Admin', async () => {
+        axiosGet.mockResolvedValue({ data: selfPayload({ calendar: null, holidays: [] }) });
+        mountDialog();
+        await flushPromises();
+        expect(one('profitability-days-off-calendar').textContent).toContain('No holiday calendar');
+        expect(one('profitability-days-off-holidays-empty').textContent).toContain(
+            daysOffLabels.holidays_empty_self
+        );
+    });
+
+    it('shows the 422 message under the add row and keeps the dates', async () => {
+        const message = 'These days are already marked.';
+        axiosPost.mockRejectedValueOnce({
+            response: { status: 422, data: { message, errors: { starts_on: [message] } } },
+        });
+        const dialog = mountDialog();
+        await flushPromises();
+        const pickers = dialog.findAllComponents(DatePicker);
+        pickers[0]?.vm.$emit('update:modelValue', '2027-08-02T12:00:00Z');
+        await flushPromises();
+        await click('profitability-days-off-add');
+
+        expect(one('profitability-days-off-add-error').textContent).toContain(message);
+        expect(addNotification).not.toHaveBeenCalled();
+        expect(pickerDate(pickers[0]?.props('modelValue') as string)).toBe('2027-08-02');
+    });
+
+    it('lists each over-allocated month after an add and clears the notice on close', async () => {
+        axiosPost.mockResolvedValueOnce({
+            status: 201,
+            data: {
+                data: {
+                    id: 'd-3',
+                    starts_on: '2027-08-16',
+                    ends_on: '2027-09-03',
+                    working_days: 15,
+                },
+                meta: {
+                    over_allocated: [
+                        {
+                            month: '2027-08-01',
+                            assigned_seconds: 576000,
+                            available_seconds: 504000,
+                        },
+                        {
+                            month: '2027-09-01',
+                            assigned_seconds: 504000,
+                            available_seconds: 432000,
+                        },
+                    ],
+                },
+            },
+        });
+        mountDialog();
+        await flushPromises();
+        await click('profitability-days-off-add');
+
+        const notice = one('profitability-days-off-notice');
+        expect(notice.getAttribute('role')).toBe('status');
+        const lines = byTestId('profitability-days-off-notice-line').map(
+            (line) => line.textContent?.trim() ?? ''
+        );
+        expect(lines).toEqual([
+            'Aug 2027 is now over-allocated: 160 h assigned, 140 h available. Existing assignments were kept.',
+            'Sep 2027 is now over-allocated: 140 h assigned, 120 h available. Existing assignments were kept.',
+        ]);
+        expect(addNotification).toHaveBeenCalledWith('success', 'Days off added.');
+
+        await click('profitability-days-off-close');
+        expect(byTestId('profitability-days-off-notice')).toHaveLength(0);
+    });
+
+    it('clears the notice on the next add', async () => {
+        axiosPost.mockResolvedValueOnce({
+            status: 201,
+            data: {
+                data: {},
+                meta: {
+                    over_allocated: [
+                        {
+                            month: '2027-02-01',
+                            assigned_seconds: 576000,
+                            available_seconds: 504000,
+                        },
+                    ],
+                },
+            },
+        });
+        mountDialog();
+        await flushPromises();
+        await click('profitability-days-off-add');
+        expect(byTestId('profitability-days-off-notice-line')).toHaveLength(1);
+        await click('profitability-days-off-add');
+        expect(byTestId('profitability-days-off-notice')).toHaveLength(0);
+    });
+});

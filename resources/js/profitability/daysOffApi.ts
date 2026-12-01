@@ -4,6 +4,7 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { getLocalizedDayJsFromMinutes } from '@/packages/ui/src/utils/time';
 import { getCurrentOrganizationId } from '@/utils/useUser';
+import { formatHours, formatMonth } from './format';
 
 // Client of the days-off dialog (09-09): the member's own `/me/days-off` (URL from the workPlanning
 // prop, every member) and, for Owner/Admin, `<organization_url>/settings/people/<memberId>/days-off`
@@ -218,6 +219,29 @@ export function parseOverAllocated(meta: unknown): OverAllocatedMonth[] {
     if (!isRecord(meta)) return [];
     return list(meta.over_allocated, parseOverAllocatedMonth).sort((a, b) =>
         a.month.localeCompare(b.month)
+    );
+}
+
+/**
+ * The lines of the non-blocking availability notice (D-04): one per month the save left
+ * over-allocated, with the month as `MMM YYYY` and both figures as decimal hours. `format` fills the
+ * server copy (`days_off.over_allocated_notice`). `meta` is a save response's `meta` or the already
+ * parsed list of a SaveResult.
+ */
+export function overAllocatedLines(
+    meta: unknown,
+    format: (params: { month: string; assigned: string; available: string }) => string,
+    numberFormat?: string | null
+): string[] {
+    const months = Array.isArray(meta)
+        ? parseOverAllocated({ over_allocated: meta })
+        : parseOverAllocated(meta);
+    return months.map((month) =>
+        format({
+            month: formatMonth(month.month),
+            assigned: formatHours(month.assigned_seconds, numberFormat),
+            available: formatHours(month.available_seconds, numberFormat),
+        })
     );
 }
 
