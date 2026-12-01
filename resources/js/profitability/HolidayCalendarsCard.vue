@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
-import { CalendarDays, Plus } from '@lucide/vue';
+import { CalendarDays, CircleAlert, Pencil, Plus, Trash2 } from '@lucide/vue';
 import Card from '@/Components/Common/Card.vue';
-import { CardTitle } from '@/packages/ui/src';
+import {
+    AlertDialog,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
+import { Button, CardTitle } from '@/packages/ui/src';
+import DangerButton from '@/packages/ui/src/Buttons/DangerButton.vue';
 import DialogModal from '@/packages/ui/src/DialogModal.vue';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
 import PrimaryButton from '@/packages/ui/src/Buttons/PrimaryButton.vue';
@@ -12,11 +22,19 @@ import { FieldError, FieldLabel } from '@/packages/ui/src/field';
 import { useNotificationsStore } from '@/utils/notification';
 import HolidayCalendarDialog from './HolidayCalendarDialog.vue';
 import { t, useProfitabilityProps } from './labels';
-import { fieldError, useCalendarsQuery, useCreateCalendar, type CalendarRow } from './calendarsApi';
+import {
+    fieldError,
+    useCalendarsQuery,
+    useCreateCalendar,
+    useDeleteCalendar,
+    type CalendarRow,
+} from './calendarsApi';
 
 // Holiday calendars card of the Settings tab (PEOP-03, D-05, D-13): one calendar per location with
 // every year's holidays; each person follows one calendar (set in the People table above). Creating
 // a calendar goes straight on to its editor so the first holidays can be added at once (UI-SPEC 3b).
+// Deleting one is allowed while people use it (they fall back to "No calendar", UI-SPEC 3d), so it
+// is confirmed first with the number of people affected (T-09-32).
 const profitability = useProfitabilityProps();
 const labels = computed(() => profitability.value.labels ?? null);
 
@@ -24,14 +42,39 @@ function label(path: string, params?: Record<string, string | number>): string {
     return t(labels.value, path, params);
 }
 
-const { data, isPending } = useCalendarsQuery();
+const { data, isPending, isError, refetch } = useCalendarsQuery();
 const calendars = computed<CalendarRow[]>(() => data.value?.calendars ?? []);
 
 // Editor
 const editingId = ref<string | null>(null);
 
+function edit(calendar: CalendarRow) {
+    editingId.value = calendar.id;
+}
+
 function closeEditor() {
     editingId.value = null;
+}
+
+// Confirmed calendar delete
+const pendingDelete = ref<CalendarRow | null>(null);
+const remove = useDeleteCalendar();
+const deleting = computed(() => remove.isPending.value);
+
+function onConfirmOpen(open: boolean) {
+    if (!open && !deleting.value) pendingDelete.value = null;
+}
+
+async function confirmDelete() {
+    const calendar = pendingDelete.value;
+    if (calendar === null || deleting.value) return;
+    try {
+        await remove.mutateAsync(calendar.id);
+        useNotificationsStore().addNotification('success', label('admin.calendars.toasts.deleted'));
+        pendingDelete.value = null;
+    } catch {
+        useNotificationsStore().addNotification('error', label('common.save_error'));
+    }
 }
 
 // Create dialog
@@ -104,6 +147,35 @@ const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
             data-testid="profitability-calendars-loading">
             <LoadingSpinner />
         </div>
+        <div
+            v-else-if="isError"
+            class="p-4 flex flex-wrap items-center gap-3 text-sm text-text-secondary"
+            data-testid="profitability-calendars-error">
+            <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+            <span>{{ label('common.load_error') }}</span>
+            <SecondaryButton data-testid="profitability-calendars-retry" @click="refetch()">
+                {{ label('common.try_again') }}
+            </SecondaryButton>
+        </div>
+        <div
+            v-else-if="calendars.length === 0"
+            class="px-4 py-12 flex flex-col items-center gap-2 text-center"
+            data-testid="profitability-calendars-empty">
+            <CalendarDays class="size-6 text-icon-default" aria-hidden="true" />
+            <p class="text-base font-semibold text-text-primary">
+                {{ label('admin.calendars.empty_title') }}
+            </p>
+            <p class="max-w-md text-sm text-text-secondary">
+                {{ label('admin.calendars.empty_body') }}
+            </p>
+            <SecondaryButton
+                class="mt-2"
+                :icon="Plus"
+                data-testid="profitability-add-calendar-empty"
+                @click="openCreate">
+                {{ label('admin.calendars.add') }}
+            </SecondaryButton>
+        </div>
         <div v-else class="pb-2">
             <p class="px-4 pt-1 pb-3 text-sm text-text-secondary">
                 {{ label('admin.calendars.helper') }}
@@ -138,7 +210,34 @@ const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
                             </td>
                             <td :class="NUMBER_CELL">{{ calendar.holidays_count }}</td>
                             <td :class="NUMBER_CELL">{{ calendar.people_count }}</td>
-                            <td :class="[CELL, 'text-right whitespace-nowrap']"></td>
+                            <td :class="[CELL, 'text-right whitespace-nowrap']">
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    type="button"
+                                    class="size-8"
+                                    :aria-label="
+                                        label('admin.settings.edit_aria', { name: calendar.name })
+                                    "
+                                    data-testid="profitability-edit-calendar"
+                                    @click="edit(calendar)">
+                                    <Pencil class="size-4" aria-hidden="true" />
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    type="button"
+                                    class="size-8"
+                                    :aria-label="
+                                        label('admin.calendars.delete_aria', {
+                                            name: calendar.name,
+                                        })
+                                    "
+                                    data-testid="profitability-delete-calendar"
+                                    @click="pendingDelete = calendar">
+                                    <Trash2 class="size-4" aria-hidden="true" />
+                                </Button>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -190,6 +289,45 @@ const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
                 </div>
             </template>
         </DialogModal>
+
+        <AlertDialog :open="pendingDelete !== null" @update:open="onConfirmOpen">
+            <AlertDialogContent data-testid="profitability-delete-calendar-confirm">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>
+                        {{ label('admin.calendars.delete_calendar.title') }}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription
+                        class="space-y-1"
+                        data-testid="profitability-delete-calendar-confirm-body">
+                        <span class="block">
+                            {{
+                                label('admin.calendars.delete_calendar.body', {
+                                    name: pendingDelete?.name ?? '',
+                                })
+                            }}
+                        </span>
+                        <span class="block tabular-nums">
+                            {{
+                                label('admin.calendars.used_by', {
+                                    n: pendingDelete?.people_count ?? 0,
+                                })
+                            }}
+                        </span>
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel data-testid="profitability-delete-calendar-keep">
+                        {{ label('admin.calendars.delete_calendar.keep') }}
+                    </AlertDialogCancel>
+                    <DangerButton
+                        :disabled="deleting"
+                        data-testid="profitability-delete-calendar-confirm-button"
+                        @click="confirmDelete">
+                        {{ label('admin.calendars.delete_calendar.confirm') }}
+                    </DangerButton>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
 
         <HolidayCalendarDialog
             :show="editingId !== null"

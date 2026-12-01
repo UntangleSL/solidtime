@@ -18,6 +18,7 @@ vi.mock('axios', () => ({
 
 const axiosGet = vi.mocked(axios.get);
 const axiosPost = vi.mocked(axios.post);
+const axiosDelete = vi.mocked(axios.delete);
 
 const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
 const BASE = `${ORG_URL}/settings/calendars`;
@@ -204,5 +205,100 @@ describe('HolidayCalendarsCard', () => {
         expect(axiosPost).not.toHaveBeenCalled();
         await click('profitability-create-calendar-discard');
         expect(byTestId('profitability-create-calendar')).toHaveLength(0);
+    });
+
+    it('opens the editor of the calendar whose pencil was clicked', async () => {
+        routeGets(INDEX, { 'c-2': detail('c-2', 'Valencia', 1) });
+        await mountCard();
+        const pencils = byTestId('profitability-edit-calendar');
+        expect(pencils.map((button) => button.getAttribute('aria-label'))).toEqual([
+            'Edit Madrid',
+            'Edit Valencia',
+        ]);
+        await click('profitability-edit-calendar', 1);
+
+        expect(axiosGet).toHaveBeenCalledWith(`${BASE}/c-2`);
+        expect(byTestId('profitability-holiday-calendar-dialog')).toHaveLength(1);
+        expect(one('profitability-calendar-used-by').textContent).toContain(
+            'People using this calendar: 1'
+        );
+        await click('profitability-calendar-close');
+        expect(byTestId('profitability-holiday-calendar-dialog')).toHaveLength(0);
+    });
+
+    it('asks before deleting a calendar, naming it and its people, then deletes and refreshes', async () => {
+        routeGets();
+        axiosDelete.mockResolvedValueOnce({ status: 204, data: '' });
+        await mountCard();
+        const trash = byTestId('profitability-delete-calendar')[0];
+        expect(trash?.getAttribute('aria-label')).toBe('Delete Madrid');
+        await click('profitability-delete-calendar', 0);
+
+        expect(axiosDelete).not.toHaveBeenCalled();
+        expect(document.body.textContent).toContain('Delete this holiday calendar?');
+        const body = one('profitability-delete-calendar-confirm-body').textContent ?? '';
+        expect(body).toContain('People on Madrid will have no holidays');
+        expect(body).toContain('People using this calendar: 5');
+
+        const indexReads = axiosGet.mock.calls.filter(([url]) => url === BASE).length;
+        await click('profitability-delete-calendar-confirm-button');
+        expect(axiosDelete).toHaveBeenCalledWith(`${BASE}/c-1`);
+        expect(addNotification).toHaveBeenCalledWith('success', 'Holiday calendar deleted.');
+        expect(byTestId('profitability-delete-calendar-confirm')).toHaveLength(0);
+        expect(axiosGet.mock.calls.filter(([url]) => url === BASE).length).toBeGreaterThan(
+            indexReads
+        );
+    });
+
+    it('keeps the calendar when the confirmation is dismissed', async () => {
+        routeGets();
+        await mountCard();
+        await click('profitability-delete-calendar', 1);
+        await click('profitability-delete-calendar-keep');
+        expect(axiosDelete).not.toHaveBeenCalled();
+        expect(byTestId('profitability-delete-calendar-confirm')).toHaveLength(0);
+        expect(byTestId('profitability-calendar-row')).toHaveLength(2);
+    });
+
+    it('toasts the save error when a delete fails', async () => {
+        routeGets();
+        axiosDelete.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+        await mountCard();
+        await click('profitability-delete-calendar', 0);
+        await click('profitability-delete-calendar-confirm-button');
+        expect(addNotification).toHaveBeenCalledWith('error', 'Couldn’t save your changes.');
+    });
+
+    it('shows a spinner while the calendars load', async () => {
+        axiosGet.mockReturnValue(new Promise(() => {}));
+        await mountCard();
+        expect(byTestId('profitability-calendars-loading')).toHaveLength(1);
+        expect(byTestId('profitability-calendars-table')).toHaveLength(0);
+    });
+
+    it('shows the load error and tries again', async () => {
+        axiosGet.mockRejectedValue(new Error('network'));
+        await mountCard();
+        // The query retries once after 300 ms before it reports the error.
+        await vi.waitFor(() =>
+            expect(one('profitability-calendars-error').textContent).toContain(
+                'Couldn’t load profitability figures.'
+            )
+        );
+        routeGets();
+        await click('profitability-calendars-retry');
+        await vi.waitFor(() => expect(byTestId('profitability-calendar-row')).toHaveLength(2));
+        expect(byTestId('profitability-calendars-error')).toHaveLength(0);
+    });
+
+    it('shows the empty state with its own add button', async () => {
+        routeGets({ data: { data: [], meta: { member_calendars: [] } } });
+        await mountCard();
+        const empty = one('profitability-calendars-empty').textContent ?? '';
+        expect(empty).toContain('No holiday calendars yet');
+        expect(empty).toContain('Create one calendar per location, such as "Madrid".');
+        expect(byTestId('profitability-calendars-table')).toHaveLength(0);
+        await click('profitability-add-calendar-empty');
+        expect(byTestId('profitability-create-calendar')).toHaveLength(1);
     });
 });
