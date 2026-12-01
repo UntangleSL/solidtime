@@ -16,16 +16,22 @@ use Illuminate\Database\Eloquent\Collection;
 /**
  * Chargeability per person over a reporting range (CHRG-02, CHRG-03, D-06, D-13):
  *
- *   available = AvailableHoursCalculator over from..cappedTo (dated working week, Monday to Friday)
- *               minus absence time, never below 0; null without a working week
+ *   available = AvailabilityService over from..cappedTo: the dated working week on weekdays minus the
+ *               absent days of the person's holiday calendar and days off (D-07, D-08); null without a
+ *               working week (D-12)
+ *   absence = gross minus available: the hours of holidays and days off in the range (0 without a week)
  *   chargeability = billable / available (null when available is null or 0)
+ *
+ * Time logged on a marked absence project (Vacaciones, Festivo) no longer lowers available hours and stays
+ * out of internal time (D-08): it would count twice next to the calendar. It only keeps a placeholder
+ * listed.
  *
  * The target is the one of the working-week row in force at the capped range end. Every member of the
  * organization is listed; placeholders (former members) only when they have time in the range.
  *
- * Team totals: billable and absence time of everybody listed; chargeability and the available-weighted
- * target only over people with a working week (a person without one has no denominator and would
- * otherwise inflate the team figure).
+ * Team totals: billable time and calendar absence of everybody listed; chargeability and the
+ * available-weighted target only over people with a working week (a person without one has no
+ * denominator and would otherwise inflate the team figure).
  *
  * Per-person figures are Owner/Admin data (D-16); the caller gates access before calling this service.
  */
@@ -34,6 +40,7 @@ class ChargeabilityService
     public function __construct(
         private readonly ChargeabilityQuery $query,
         private readonly ConsumptionQuery $consumption,
+        private readonly AvailabilityService $availability,
     ) {}
 
     /**
@@ -83,11 +90,16 @@ class ChargeabilityService
             ->with('user')
             ->get();
 
+        /** @var list<string> $memberIds */
+        $memberIds = $members->map(fn (Member $member): string => $member->getKey())->values()->all();
+        $availability = $this->availability->rangeFor($organization, $memberIds, $range->from, $range->cappedTo);
+
         $people = [];
         foreach ($members as $member) {
             $memberId = $member->getKey();
             $memberTime = $time[$memberId] ?? ['billable_seconds' => 0, 'absence_seconds' => 0, 'internal_seconds' => 0];
             $isPlaceholder = $member->role === Role::Placeholder->value;
+            // Time on absence projects counts only here: it keeps a placeholder with such time listed
             $hasTime = $memberTime['billable_seconds'] + $memberTime['absence_seconds'] + $memberTime['internal_seconds'] > 0;
             if ($isPlaceholder && ! $hasTime) {
                 continue;
@@ -97,12 +109,9 @@ class ChargeabilityService
             $current = $this->rowAt($memberWeeks, $today);
             $atRangeEnd = $this->rowAt($memberWeeks, $range->cappedTo->format('Y-m-d'));
 
-            $gross = AvailableHoursCalculator::availableSeconds(
-                array_map(fn (array $week): array => ['effective_from' => $week['effective_from'], 'weekly_seconds' => $week['weekly_seconds']], $memberWeeks),
-                $range->from,
-                $range->cappedTo,
-            );
-            $available = $gross === null ? null : max(0, $gross - $memberTime['absence_seconds']);
+            $gross = $availability[$memberId]['gross_seconds'] ?? null;
+            $available = $availability[$memberId]['available_seconds'] ?? null;
+            $absence = $gross === null || $available === null ? 0 : max(0, $gross - $available);
             $chargeability = $available === null || $available === 0 ? null : (float) $memberTime['billable_seconds'] / $available;
             $target = $atRangeEnd['target_percent'] ?? null;
             $gap = $chargeability === null || $target === null ? null : $chargeability * 100 - $target;
@@ -113,7 +122,7 @@ class ChargeabilityService
                 'is_placeholder' => $isPlaceholder,
                 'weekly_seconds' => $current['weekly_seconds'] ?? null,
                 'available_seconds' => $available,
-                'absence_seconds' => $memberTime['absence_seconds'],
+                'absence_seconds' => $absence,
                 'billable_seconds' => $memberTime['billable_seconds'],
                 'internal_seconds' => $memberTime['internal_seconds'],
                 'chargeability' => $chargeability,

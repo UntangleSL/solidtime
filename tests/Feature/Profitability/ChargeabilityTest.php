@@ -10,12 +10,16 @@ use App\Models\Organization;
 use App\Models\Project;
 use App\Models\TimeEntry;
 use App\Models\User;
+use App\Profitability\Absence\AbsenceLoader;
+use App\Profitability\Absence\AbsenceResolver;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Http\Controllers\PeopleViewController;
 use App\Profitability\Models\AbsenceProject;
+use App\Profitability\Models\MemberDayOff;
 use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\ProfitabilityServiceProvider;
+use App\Profitability\Reporting\AvailabilityService;
 use App\Profitability\Reporting\AvailableHoursCalculator;
 use App\Profitability\Reporting\ChargeabilityQuery;
 use App\Profitability\Reporting\ChargeabilityService;
@@ -31,6 +35,10 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(ChargeabilityService::class)]
 #[CoversClass(ChargeabilityQuery::class)]
 #[UsesClass(AvailableHoursCalculator::class)]
+#[UsesClass(AvailabilityService::class)]
+#[UsesClass(AbsenceLoader::class)]
+#[UsesClass(AbsenceResolver::class)]
+#[UsesClass(MemberDayOff::class)]
 #[UsesClass(ReportRange::class)]
 #[UsesClass(MemberWorkWeek::class)]
 #[UsesClass(AbsenceProject::class)]
@@ -94,6 +102,20 @@ class ChargeabilityTest extends TestCaseWithDatabase
         return $project;
     }
 
+    private function addDayOff(Member $member, string $startsOn, string $endsOn): MemberDayOff
+    {
+        $dayOff = new MemberDayOff;
+        $dayOff->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'starts_on' => $startsOn,
+            'ends_on' => $endsOn,
+        ]);
+        $dayOff->save();
+
+        return $dayOff;
+    }
+
     private function entry(Member $member, ?Project $project, string $startUtc, int $seconds, bool $billable): TimeEntry
     {
         return TimeEntry::factory()
@@ -147,7 +169,9 @@ class ChargeabilityTest extends TestCaseWithDatabase
         $client = Project::factory()->forOrganization($data->organization)->billable()->create();
         $internal = Project::factory()->forOrganization($data->organization)->create(['is_billable' => false]);
         $absence = $this->absenceProject($data->organization);
-        // 10 h on the absence project, flagged billable: still absence, never billable
+        // Two marked days off on weekdays: Thursday 12 and Friday 13 November
+        $this->addDayOff($data->member, '2026-11-12', '2026-11-13');
+        // 10 h on the absence project, flagged billable: never billable and no longer deducted (D-08)
         $this->entry($data->member, $absence, '2026-11-20 08:00:00', 10 * self::HOUR, true);
         $this->entries($data->member, $client, 10, 10, true);
         $this->entry($data->member, $internal, '2026-11-23 08:00:00', 12 * self::HOUR, false);
@@ -168,16 +192,43 @@ class ChargeabilityTest extends TestCaseWithDatabase
         ]);
         $person = $this->personOf($response, $data->member->getKey());
         $this->assertSame(40 * self::HOUR, $person['weekly_seconds']);
-        // 21 weekdays x 8 h = 168 h, minus 10 h absence
-        $this->assertSame(158 * self::HOUR, $person['available_seconds']);
-        $this->assertSame(10 * self::HOUR, $person['absence_seconds']);
+        // 21 weekdays x 8 h = 168 h, minus two days off of 8 h
+        $this->assertSame(152 * self::HOUR, $person['available_seconds']);
+        $this->assertSame(16 * self::HOUR, $person['absence_seconds']);
         $this->assertSame(100 * self::HOUR, $person['billable_seconds']);
         $this->assertSame(20 * self::HOUR, $person['internal_seconds']);
-        $this->assertEqualsWithDelta(100 / 158, $person['chargeability'], 1e-9);
+        $this->assertEqualsWithDelta(100 / 152, $person['chargeability'], 1e-9);
         $this->assertSame(75, $person['target_percent']);
-        $this->assertEqualsWithDelta(100 / 158 * 100 - 75, $person['gap_points'], 1e-9);
+        $this->assertEqualsWithDelta(100 / 152 * 100 - 75, $person['gap_points'], 1e-9);
         $this->assertSame('below_target', $person['status']);
         $this->assertFalse($person['is_placeholder']);
+    }
+
+    public function test_logged_time_on_an_absence_project_no_longer_lowers_available_hours(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 20);
+        $client = Project::factory()->forOrganization($data->organization)->billable()->create();
+        $festivo = $this->absenceProject($data->organization);
+        $this->entries($data->member, $client, 4, 10, true);
+        $this->entry($data->member, null, '2026-11-24 08:00:00', 4 * self::HOUR, false);
+        // 8 h logged on the Festivo absence project, no day off marked
+        $this->entry($data->member, $festivo, '2026-11-25 08:00:00', 8 * self::HOUR, false);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert: the full month stays available, no absence, internal time unchanged (D-08)
+        $response->assertOk();
+        $person = $this->personOf($response, $data->member->getKey());
+        $this->assertSame(168 * self::HOUR, $person['available_seconds']);
+        $this->assertSame(0, $person['absence_seconds']);
+        $this->assertSame(4 * self::HOUR, $person['internal_seconds']);
+        $this->assertSame(40 * self::HOUR, $person['billable_seconds']);
+        $this->assertEqualsWithDelta(40 / 168, $person['chargeability'], 1e-9);
+        $response->assertJsonPath('meta.team.absence_seconds', 0);
     }
 
     public function test_internal_time_is_not_deducted(): void
