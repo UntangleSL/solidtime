@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 current_phase: 09
 current_phase_name: People Assignment & Occupancy
 status: ready_to_discuss
-stopped_at: Phase 9 UI-SPEC approved
-last_updated: "2026-12-01T12:06:24.252Z"
+stopped_at: Phase 9 planned (18 plans, 7 waves)
+last_updated: "2026-12-01T13:02:00.232Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 8 complete; owner UAT checklist pending
-state_head: 5b7b6a07e183f6cb9e19e4e836d44491cb0eb67e
+state_head: 79041ebc606425ad68371297bbe5a1cc1eefbb45
 progress:
   total_phases: 11
   completed_phases: 10
-  total_plans: 118
+  total_plans: 136
   completed_plans: 118
-  percent: 91
+  percent: 87
 ---
 
 Total Phases: 5
@@ -34,7 +34,7 @@ Plan: Not planned
 Status: Ready to discuss
 Last activity: 2026-11-27 — Phase 8 complete (20/20 plans, verification human_needed: owner UAT in 08-VERIFICATION.md); release sha-d81587b live
 
-Progress: [█████████░] 91%
+Progress: [█████████░] 87%
 
 ## Performance Metrics
 
@@ -175,6 +175,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T12:06:23.300Z
-Stopped at: Phase 9 UI-SPEC approved
-Resume file: .planning/phases/09-people-assignment-occupancy/09-UI-SPEC.md
+Last session: 2026-12-01T13:01:58.880Z
+Stopped at: Phase 9 planned (18 plans, 7 waves)
+Resume file: .planning/phases/09-people-assignment-occupancy/09-01-PLAN.md
