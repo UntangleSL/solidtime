@@ -3,10 +3,12 @@ import { computed } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
+import DaysOffDialog from './DaysOffDialog.vue';
 import MyAssignmentsCard from './MyAssignmentsCard.vue';
 
-const { pageProps } = vi.hoisted(() => ({
+const { pageProps, addNotification } = vi.hoisted(() => ({
     pageProps: {} as Record<string, unknown>,
+    addNotification: vi.fn(),
 }));
 
 vi.mock('@inertiajs/vue3', () => ({ usePage: () => ({ props: pageProps }) }));
@@ -16,11 +18,13 @@ vi.mock('@/utils/useOrganizationQuery', () => ({
         organization: computed(() => ({ number_format: 'comma-point' })),
     }),
 }));
+vi.mock('@/utils/notification', () => ({ useNotificationsStore: () => ({ addNotification }) }));
 vi.mock('axios', () => ({
     default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
 const axiosGet = vi.mocked(axios.get);
+const axiosPost = vi.mocked(axios.post);
 
 const H = 3600;
 const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
@@ -45,6 +49,42 @@ const myAssignmentsLabels = {
     try_again: 'Try again',
     meter_valuetext: 'Logged :logged of :assigned',
 };
+
+const daysOffLabels = {
+    title_self: 'My days off',
+    title_admin: ':name: days off and overrides',
+    calendar_line: 'Holiday calendar: :calendar',
+    no_calendar_line: 'No holiday calendar',
+    year: 'Year',
+    legend: 'Days off',
+    from: 'From',
+    to: 'To',
+    add: 'Add days off',
+    helper_self: 'No approval needed. Weekends and holidays in your calendar are skipped.',
+    working_days: 'Working days: :n',
+    admin_badge: 'Set by an Admin',
+    remove_aria: 'Remove days off :range',
+    empty: 'No days off in :year.',
+    holidays_legend: 'Holidays in :year',
+    holidays_empty_self: 'You have no holiday calendar. Ask an Admin to assign one.',
+    close: 'Close days off',
+    toasts: { added: 'Days off added.', removed: 'Days off removed.' },
+    load_error: 'Couldn’t load your days off. Check your connection and try again.',
+    save_error: 'Couldn’t save your changes. Nothing was changed. Try again.',
+    try_again: 'Try again',
+};
+
+function daysOffPayload() {
+    return {
+        data: {
+            calendar: { id: 'c-1', name: 'Madrid' },
+            days_off: [],
+            admin_days_off: [],
+            holidays: [],
+        },
+        meta: { year: 2027, today: '2027-03-15', current_month: '2027-03-01' },
+    };
+}
 
 function payload(overrides: Record<string, unknown> = {}) {
     return {
@@ -95,6 +135,18 @@ function one(testid: string): HTMLElement {
     return element;
 }
 
+function serveGets(myAssignments: unknown) {
+    axiosGet.mockImplementation((url: string) => {
+        if (url === MY_URL) return Promise.resolve({ data: myAssignments });
+        if (url === DAYS_OFF_URL) return Promise.resolve({ data: daysOffPayload() });
+        return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+}
+
+function calls(url: string): number {
+    return axiosGet.mock.calls.filter(([called]) => called === url).length;
+}
+
 function text(testid: string): string[] {
     return byTestId(testid).map((element) => (element.textContent ?? '').trim());
 }
@@ -104,14 +156,10 @@ beforeEach(() => {
     pageProps.workPlanning = {
         enabled: true,
         urls: { my_assignments: MY_URL, days_off: DAYS_OFF_URL },
-        labels: { my_assignments: myAssignmentsLabels },
+        labels: { my_assignments: myAssignmentsLabels, days_off: daysOffLabels },
     };
     pageProps.profitability = { enabled: false };
-    axiosGet.mockImplementation((url: string) =>
-        url === MY_URL
-            ? Promise.resolve({ data: payload() })
-            : Promise.reject(new Error(`Unexpected GET ${url}`))
-    );
+    serveGets(payload());
 });
 
 afterEach(() => {
@@ -231,5 +279,113 @@ describe('MyAssignmentsCard', () => {
         const cardText = one('profitability-my-assignments-card').textContent ?? '';
         expect(cardText).not.toMatch(/amount|cost|margin/i);
         expect(cardText).not.toMatch(/[€$£¥]|EUR|USD/);
+    });
+
+    it('shows the days-off count and opens My days off in self mode from the footer link', async () => {
+        const card = mountCard();
+        await flushPromises();
+        expect(text('profitability-my-assignments-days-off-count')).toEqual([
+            'Days off this month: 3',
+        ]);
+        // The dialog mounts on first use only: nothing about days off is asked before
+        expect(card.findComponent(DaysOffDialog).exists()).toBe(false);
+        expect(calls(DAYS_OFF_URL)).toBe(0);
+
+        const link = one('profitability-my-assignments-manage-days-off');
+        expect(link.tagName).toBe('BUTTON');
+        expect(link.textContent?.trim()).toBe('Manage days off');
+        expect(link.className).toContain('text-accent-500');
+        expect(link.querySelector('svg')).not.toBeNull();
+        link.click();
+        await flushPromises();
+
+        const dialog = card.findComponent(DaysOffDialog);
+        expect(dialog.exists()).toBe(true);
+        expect(dialog.props('mode')).toBe('self');
+        expect(dialog.props('show')).toBe(true);
+        expect(calls(DAYS_OFF_URL)).toBe(1);
+        expect(byTestId('profitability-days-off-dialog')).toHaveLength(1);
+        expect(document.body.textContent).toContain('My days off');
+    });
+
+    it('closes the dialog and returns focus to the link', async () => {
+        const card = mountCard();
+        await flushPromises();
+        one('profitability-my-assignments-manage-days-off').click();
+        await flushPromises();
+
+        card.findComponent(DaysOffDialog).vm.$emit('close');
+        await flushPromises();
+
+        expect(card.findComponent(DaysOffDialog).props('show')).toBe(false);
+        expect(document.activeElement).toBe(one('profitability-my-assignments-manage-days-off'));
+    });
+
+    it('refreshes the days-off count after days off are added from the dialog', async () => {
+        mountCard();
+        await flushPromises();
+        expect(calls(MY_URL)).toBe(1);
+        one('profitability-my-assignments-manage-days-off').click();
+        await flushPromises();
+
+        axiosPost.mockResolvedValueOnce({
+            status: 201,
+            data: {
+                data: {
+                    id: 'd-1',
+                    starts_on: '2027-03-16',
+                    ends_on: '2027-03-16',
+                    working_days: 1,
+                },
+                meta: { over_allocated: [] },
+            },
+        });
+        // The second GET of the card carries the new count
+        serveGets(payload({ days_off_count: 4 }));
+        one('profitability-days-off-add').click();
+        await flushPromises();
+
+        expect(axiosPost).toHaveBeenCalledWith(DAYS_OFF_URL, {
+            starts_on: '2027-03-16',
+            ends_on: '2027-03-16',
+        });
+        await vi.waitFor(() =>
+            expect(text('profitability-my-assignments-days-off-count')).toEqual([
+                'Days off this month: 4',
+            ])
+        );
+        expect(calls(MY_URL)).toBe(2);
+    });
+
+    it('shows the compact empty state for a month without assignments and keeps the footer', async () => {
+        serveGets(payload({ projects: [], days_off_count: 2 }));
+        mountCard();
+        await flushPromises();
+        const empty = one('profitability-my-assignments-empty');
+        expect(empty.className).toContain('py-6');
+        expect(empty.textContent).toContain('No hours assigned to you in Mar 2027');
+        expect(empty.textContent).toContain(
+            'When a manager assigns you to a project, your hours show here.'
+        );
+        expect(byTestId('profitability-my-assignments-table')).toHaveLength(0);
+        expect(byTestId('profitability-my-assignments-total')).toHaveLength(0);
+        expect(text('profitability-my-assignments-days-off-count')).toEqual([
+            'Days off this month: 2',
+        ]);
+        expect(byTestId('profitability-my-assignments-manage-days-off')).toHaveLength(1);
+    });
+
+    it('keeps the shown figures when a background refresh fails', async () => {
+        const card = mountCard();
+        await flushPromises();
+        axiosGet.mockRejectedValue(
+            Object.assign(new Error('Server Error'), { response: { status: 500 } })
+        );
+        await card.vm.$nextTick();
+        // Trigger the refetch the way a days-off save does
+        await queryClient.invalidateQueries({ queryKey: ['profitability', 'org-1'] });
+        await flushPromises();
+        expect(byTestId('profitability-my-assignments-error')).toHaveLength(0);
+        expect(byTestId('profitability-my-assignments-row')).toHaveLength(2);
     });
 });
