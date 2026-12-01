@@ -9,6 +9,7 @@ use App\Models\Member;
 use App\Models\Organization;
 use App\Models\User;
 use App\Profitability\Absence\AbsenceResolver;
+use App\Profitability\Absence\OverAllocationNotice;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Enums\AbsenceOverrideKind;
 use App\Profitability\Http\Requests\DayOffRequest;
@@ -45,6 +46,9 @@ use Illuminate\Validation\ValidationException;
  * The overlap check and the insert run under a per-member advisory lock, so two concurrent requests cannot
  * both store overlapping ranges.
  *
+ * A store answers with the months from the current month on that the new range leaves over-allocated
+ * (OverAllocationNotice, D-04); assignments are never changed.
+ *
  * Dates and notes are HR data: never logged; responses are explicit arrays, never models.
  */
 class DaysOffController extends Controller
@@ -58,6 +62,7 @@ class DaysOffController extends Controller
         private readonly ProfitabilityAccess $access,
         private readonly PermissionStore $permissionStore,
         private readonly ConsumptionQuery $consumption,
+        private readonly OverAllocationNotice $notice,
     ) {}
 
     /**
@@ -263,9 +268,12 @@ class DaysOffController extends Controller
             ])->save();
         });
 
+        // D-04: the assignments stay; the months that are now over-allocated are reported, never fixed
+        $currentMonth = substr($this->today(), 0, 8).'01';
+
         return new JsonResponse([
             'data' => $this->dayOffRow($dayOff->refresh(), $holidaySet),
-            'meta' => ['over_allocated' => []],
+            'meta' => ['over_allocated' => $this->notice->forRange($organization, $member->getKey(), $from, $to, $currentMonth)],
         ], 201);
     }
 
