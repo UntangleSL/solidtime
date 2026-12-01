@@ -9,6 +9,12 @@ import { Badge } from '@/packages/ui/src';
 import CardTitle from '@/packages/ui/src/CardTitle.vue';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/packages/ui/src/tooltip';
 import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import ChargeabilityChart from './ChargeabilityChart.vue';
@@ -181,7 +187,17 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                 <StatCard
                     :title="label('admin.people.kpi.available_hours')"
                     :value="kpi?.available" />
-                <StatCard :title="label('admin.people.kpi.absence_hours')" :value="kpi?.absence" />
+                <!-- Absence now means holidays and days off from the calendar (D-08), not time on absence projects -->
+                <StatCard :title="label('admin.people.kpi.absence_hours')">
+                    <span data-testid="profitability-people-absence">{{
+                        kpi?.absence ?? '--'
+                    }}</span>
+                    <span
+                        class="block text-xs font-normal text-text-secondary"
+                        data-testid="profitability-people-absence-caption">
+                        {{ label('admin.people.kpi.absence_hours_caption') }}
+                    </span>
+                </StatCard>
             </dl>
 
             <Card v-if="isPending">
@@ -245,7 +261,26 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                     {{ label('admin.people.columns.available') }}
                                 </div>
                                 <div role="columnheader" :class="HEADER_NUMBER">
-                                    {{ label('admin.people.columns.absence') }}
+                                    <TooltipProvider :delay-duration="300">
+                                        <Tooltip>
+                                            <TooltipTrigger as-child>
+                                                <span
+                                                    tabindex="0"
+                                                    data-testid="profitability-people-absence-header">
+                                                    {{ label('admin.people.columns.absence') }}
+                                                </span>
+                                            </TooltipTrigger>
+                                            <TooltipContent>
+                                                <p class="max-w-xs">
+                                                    {{
+                                                        label(
+                                                            'admin.people.columns.absence_tooltip'
+                                                        )
+                                                    }}
+                                                </p>
+                                            </TooltipContent>
+                                        </Tooltip>
+                                    </TooltipProvider>
                                 </div>
                                 <div role="columnheader" :class="HEADER_NUMBER">
                                     {{ label('admin.people.columns.billable') }}

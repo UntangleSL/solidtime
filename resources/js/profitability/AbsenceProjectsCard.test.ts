@@ -23,7 +23,7 @@ const axiosPut = vi.mocked(axios.put);
 const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
 
 const EMPTY =
-    'No absence projects marked. Until you mark them, holidays count as internal time and lower chargeability.';
+    'No absence projects marked. Until you mark them, time logged on Vacaciones or Festivo counts as internal time.';
 
 const labels = {
     common: {
@@ -36,7 +36,7 @@ const labels = {
             absence_title: 'Absence projects',
             mark_absence: 'Mark absence project',
             unmark_absence_aria: 'Unmark :project as absence',
-            absence_helper: 'Time on these projects counts as absence.',
+            absence_helper: 'Time on these projects is logged as usual.',
             absence_empty: EMPTY,
         },
         toasts: { absence_updated: 'Absence projects updated.' },

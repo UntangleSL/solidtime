@@ -14,7 +14,7 @@ use Tests\TestCase;
 class ProfitabilityLangTest extends TestCase
 {
     /**
-     * Key paths the later plans rely on (08-02 inventory). `*` style groups are listed leaf by leaf.
+     * Key paths the later plans rely on (08-02 and 09-03 inventories). `*` style groups are listed leaf by leaf.
      */
     private const array ANCHORS = [
         'nav',
@@ -82,6 +82,21 @@ class ProfitabilityLangTest extends TestCase
         'admin.settings.dialog.close',
         'admin.toasts.cost_added', 'admin.toasts.work_week_added', 'admin.toasts.manager_added',
         'admin.toasts.manager_removed', 'admin.toasts.absence_updated',
+        // Phase 9 (09-03 inventory): assignments, occupancy, my assignments, days off, calendars
+        'tabs.occupancy', 'common.previous_months', 'common.next_months', 'common.this_month',
+        'common.window',
+        'assignments.over_error', 'assignments.no_free_error', 'assignments.past_note',
+        'assignments.check.under', 'assignments.check.over', 'assignments.saved',
+        'occupancy.cell.assigned_of', 'occupancy.kpi.over_count', 'occupancy.meter_valuetext',
+        'occupancy.empty_body_admin', 'occupancy.empty_body_pm',
+        'my_assignments.title', 'my_assignments.days_off_count', 'my_assignments.meter_valuetext',
+        'days_off.over_allocated_notice', 'days_off.errors.end_before_start',
+        'days_off.errors.no_working_days', 'days_off.errors.already_marked',
+        'admin.calendars.errors.duplicate_name', 'admin.calendars.errors.duplicate_date',
+        'admin.calendars.delete_calendar.body', 'admin.calendars.delete_holiday.body',
+        'admin.calendars.person_select_aria',
+        'admin.days_off.type_works', 'admin.days_off.type_day_off', 'admin.days_off.open_aria',
+        'admin.people.kpi.absence_hours_caption', 'admin.people.columns.absence_tooltip',
     ];
 
     public function test_english_and_spanish_files_have_exactly_the_same_nested_keys(): void
@@ -176,7 +191,7 @@ class ProfitabilityLangTest extends TestCase
 
         // Assert
         $this->assertSame([], $missing);
-        $this->assertGreaterThanOrEqual(180, count($english));
+        $this->assertGreaterThanOrEqual(420, count($english));
     }
 
     /**
