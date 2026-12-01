@@ -65,6 +65,7 @@ const labels = {
                 billable_hours: 'Billable hours',
                 available_hours: 'Available hours',
                 absence_hours: 'Absence hours',
+                absence_hours_caption: 'Holidays and days off',
                 target: 'Target :pct',
             },
             chart_title: 'Chargeability vs target',
@@ -78,6 +79,8 @@ const labels = {
                 working_week: 'Working week',
                 available: 'Available',
                 absence: 'Absence',
+                absence_tooltip:
+                    'Hours of holidays and days off in the range, not time logged on absence projects.',
                 billable: 'Billable',
                 internal: 'Internal',
                 chargeability: 'Chargeability',
@@ -219,7 +222,26 @@ describe('PeopleView', () => {
         const values = Array.from(document.body.querySelectorAll('dd')).map((dd) =>
             dd.textContent?.replace(/\s+/g, ' ').trim()
         );
-        expect(values.slice(1)).toEqual(['112 h', '160 h', '8 h']);
+        expect(values.slice(1, 3)).toEqual(['112 h', '160 h']);
+        expect(text('profitability-people-absence')).toBe('8 h');
+    });
+
+    it('explains under the absence tile and on the Absence column that absence is holidays and days off', async () => {
+        share();
+        respond([person()]);
+        mountView();
+        await settle();
+
+        // D-08: the absence figure comes from the holiday calendar and days off
+        expect(text('profitability-people-absence')).toBe('8 h');
+        const caption = query('profitability-people-absence-caption');
+        expect(caption?.textContent?.trim()).toBe('Holidays and days off');
+        expect(caption?.closest('dd')).not.toBeNull();
+        // The column header keeps its visible label; the tooltip trigger is focusable
+        const header = query('profitability-people-absence-header');
+        expect(header?.textContent?.trim()).toBe('Absence');
+        expect(header?.getAttribute('tabindex')).toBe('0');
+        expect(header?.closest('[role="columnheader"]')).not.toBeNull();
     });
 
     it('starts from ?range= and shows the figures-up-to-today caption', async () => {

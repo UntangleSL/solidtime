@@ -24,8 +24,9 @@ import {
     type AbsenceProjectOption,
 } from './settingsApi';
 
-// Absence projects (D-06): time on these projects lowers available hours instead of counting as
-// internal time. Owner and Admin mark them explicitly; nothing is matched by name. Every change
+// Absence projects (D-06): time on these projects stays out of internal hours. Since Phase 9 (D-08)
+// it no longer changes available hours: those come from the holiday calendar and days off. Owner
+// and Admin mark them explicitly; nothing is matched by name. Every change
 // sends the whole marked set (PUT) and is reversible, so unmarking is not confirmed.
 const profitability = useProfitabilityProps();
 const labels = computed(() => profitability.value.labels ?? null);

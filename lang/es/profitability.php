@@ -451,7 +451,7 @@ return [
                 'hours_per_week' => 'Horas por semana',
                 'target' => 'Objetivo',
                 'add_work_week' => 'Añadir jornada',
-                'work_week_helper' => 'Las horas disponibles son la jornada semanal repartida de lunes a viernes, menos el tiempo en proyectos de ausencia.',
+                'work_week_helper' => 'Las horas disponibles son la jornada semanal repartida de lunes a viernes, menos festivos y días libres.',
                 'history_empty' => 'Aún no hay valores.',
                 'close' => 'Cerrar ajustes de la persona',
                 'delete_cost_aria' => 'Eliminar coste por hora desde el :date',
@@ -493,8 +493,8 @@ return [
             'absence_title' => 'Proyectos de ausencia',
             'mark_absence' => 'Marcar proyecto de ausencia',
             'unmark_absence_aria' => 'Desmarcar :project como ausencia',
-            'absence_helper' => 'El tiempo en estos proyectos cuenta como ausencia: reduce las horas disponibles en lugar de contar como tiempo interno. Por ejemplo, Vacaciones y Festivo.',
-            'absence_empty' => 'No hay proyectos de ausencia marcados. Hasta que los marques, las vacaciones cuentan como tiempo interno y bajan la facturabilidad.',
+            'absence_helper' => 'El tiempo en estos proyectos se registra como siempre, pero ya no reduce las horas disponibles ni cuenta como tiempo interno. Marca festivos y vacaciones como días libres. Por ejemplo Vacaciones y Festivo.',
+            'absence_empty' => 'No hay proyectos de ausencia marcados. Hasta que los marques, el tiempo registrado en Vacaciones o Festivo cuenta como tiempo interno.',
         ],
 
         'calendars' => [

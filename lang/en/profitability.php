@@ -457,7 +457,7 @@ return [
                 'hours_per_week' => 'Hours per week',
                 'target' => 'Target',
                 'add_work_week' => 'Add working week',
-                'work_week_helper' => 'Available hours are the working week spread over Monday to Friday, minus time on absence projects.',
+                'work_week_helper' => 'Available hours are the working week spread over Monday to Friday, minus holidays and days off.',
                 'history_empty' => 'No values yet.',
                 'close' => 'Close person settings',
                 'delete_cost_aria' => 'Delete hourly cost from :date',
@@ -499,8 +499,8 @@ return [
             'absence_title' => 'Absence projects',
             'mark_absence' => 'Mark absence project',
             'unmark_absence_aria' => 'Unmark :project as absence',
-            'absence_helper' => 'Time on these projects counts as absence: it lowers available hours instead of counting as internal time. For example Vacaciones and Festivo.',
-            'absence_empty' => 'No absence projects marked. Until you mark them, holidays count as internal time and lower chargeability.',
+            'absence_helper' => 'Time on these projects is logged as usual but no longer lowers available hours or counts as internal time. Mark holidays and vacation as days off instead. For example Vacaciones and Festivo.',
+            'absence_empty' => 'No absence projects marked. Until you mark them, time logged on Vacaciones or Festivo counts as internal time.',
         ],
 
         'calendars' => [
