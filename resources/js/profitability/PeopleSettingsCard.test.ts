@@ -3,9 +3,13 @@ import { computed } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
+import { Select } from '@/packages/ui/src/select';
 import PeopleSettingsCard from './PeopleSettingsCard.vue';
 
-const { pageProps } = vi.hoisted(() => ({ pageProps: {} as Record<string, unknown> }));
+const { pageProps, addNotification } = vi.hoisted(() => ({
+    pageProps: {} as Record<string, unknown>,
+    addNotification: vi.fn(),
+}));
 
 vi.mock('@inertiajs/vue3', () => ({ usePage: () => ({ props: pageProps }) }));
 vi.mock('@/utils/useUser', () => ({ getCurrentOrganizationId: () => 'org-1' }));
@@ -18,14 +22,13 @@ vi.mock('@/utils/useOrganizationQuery', () => ({
         })),
     }),
 }));
-vi.mock('@/utils/notification', () => ({
-    useNotificationsStore: () => ({ addNotification: vi.fn() }),
-}));
+vi.mock('@/utils/notification', () => ({ useNotificationsStore: () => ({ addNotification }) }));
 vi.mock('axios', () => ({
     default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
 const axiosGet = vi.mocked(axios.get);
+const axiosPut = vi.mocked(axios.put);
 
 const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
 
@@ -34,8 +37,20 @@ const labels = {
         former_member: 'Former member',
         load_error: 'Couldn’t load profitability figures.',
         try_again: 'Try again',
+        save_error: 'Couldn’t save your changes. Nothing was changed. Try again.',
     },
     admin: {
+        calendars: {
+            person_column: 'Holiday calendar',
+            no_calendar: 'No calendar',
+            create_first: 'Create a holiday calendar first.',
+            person_select_aria: 'Holiday calendar for :name',
+            toasts: { person_updated: 'Holiday calendar updated.' },
+        },
+        days_off: {
+            overrides_legend: 'Overrides',
+            open_aria: 'Days off and overrides for :name',
+        },
         settings: {
             people_title: 'People',
             people_columns: {
@@ -97,6 +112,32 @@ const people = [
     }),
 ];
 
+const calendars = [
+    { id: 'cal-mad', name: 'Madrid 2027', holidays_count: 12, people_count: 1 },
+    { id: 'cal-bcn', name: 'Barcelona 2027', holidays_count: 13, people_count: 1 },
+];
+
+let calendarsPayload: { data: unknown[]; meta: { member_calendars: unknown[] } };
+
+function serveCalendars(
+    rows: unknown[] = calendars,
+    links: unknown[] = [
+        { member_id: 'm-1', calendar_id: 'cal-mad' },
+        { member_id: 'm-2', calendar_id: 'cal-bcn' },
+    ]
+) {
+    calendarsPayload = { data: rows, meta: { member_calendars: links } };
+}
+
+const daysOffPayload = {
+    data: {
+        calendar: { id: 'cal-bcn', name: 'Barcelona 2027' },
+        days_off: [],
+        holidays: [],
+    },
+    meta: { year: 2027, today: '2027-02-12', current_month: '2027-02-01' },
+};
+
 let wrapper: VueWrapper | null = null;
 
 async function mountCard() {
@@ -117,6 +158,21 @@ function rows(): HTMLElement[] {
     );
 }
 
+function calendarSelect(memberId: string): HTMLElement {
+    const element = row(memberId).querySelector<HTMLElement>(
+        '[data-testid="profitability-settings-person-calendar"]'
+    );
+    if (!element) throw new Error(`No calendar select in ${memberId}`);
+    return element;
+}
+
+function selectOf(memberId: string) {
+    const index = rows().findIndex((element) => element.dataset.memberId === memberId);
+    const select = wrapper?.findAllComponents(Select)[index];
+    if (!select) throw new Error(`No Select for ${memberId}`);
+    return select;
+}
+
 function row(memberId: string): HTMLElement {
     const found = rows().find((element) => element.dataset.memberId === memberId);
     if (!found) throw new Error(`No row ${memberId}`);
@@ -132,7 +188,23 @@ beforeEach(() => {
         organization_url: ORG_URL,
         labels,
     };
-    axiosGet.mockResolvedValue({ data: { data: people } });
+    pageProps.workPlanning = {
+        enabled: true,
+        labels: {
+            days_off: {
+                title_self: 'My days off',
+                title_admin: ':name: days off and overrides',
+                close: 'Close days off',
+            },
+        },
+    };
+    serveCalendars();
+    axiosGet.mockImplementation(async (url: string) => {
+        if (url === `${ORG_URL}/settings/calendars`) return { data: calendarsPayload };
+        if (url.includes('/overrides')) return { data: { data: [], meta: { year: 2027 } } };
+        if (url.includes('/days-off')) return { data: daysOffPayload };
+        return { data: { data: people } };
+    });
 });
 
 afterEach(() => {
@@ -204,7 +276,177 @@ describe('PeopleSettingsCard', () => {
         expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Carla');
     });
 
+    it('shows each person’s holiday calendar in its own column, with No calendar as a neutral value', async () => {
+        await mountCard();
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/settings/calendars`);
+        expect(document.body.querySelector('thead')?.textContent).toContain('Holiday calendar');
+        expect(selectOf('m-1').props('modelValue')).toBe('cal-mad');
+        expect(selectOf('m-2').props('modelValue')).toBe('cal-bcn');
+        expect(selectOf('m-3').props('modelValue')).toBe('none');
+        expect(calendarSelect('m-1').getAttribute('aria-label')).toBe('Holiday calendar for Ana');
+        expect(calendarSelect('m-1').textContent).toContain('Madrid 2027');
+
+        // Carla has no calendar: secondary text, never the amber "Not set" of a missing cost.
+        const carla = calendarSelect('m-3');
+        expect(carla.textContent).toContain('No calendar');
+        expect(carla.getAttribute('class')).toContain('text-text-secondary');
+        expect(carla.querySelector('.text-amber-800')).toBe(null);
+        const cell = carla.closest('td');
+        expect(cell?.textContent).not.toContain('Not set');
+        expect(cell?.querySelector('[data-testid="profitability-settings-not-set"]')).toBe(null);
+        expect(calendarSelect('m-1').getAttribute('class')).not.toContain('text-text-secondary');
+    });
+
+    it('saves a new calendar on change with the row’s member id and toasts', async () => {
+        axiosPut.mockImplementation(async () => {
+            serveCalendars(calendars, [
+                { member_id: 'm-1', calendar_id: 'cal-mad' },
+                { member_id: 'm-2', calendar_id: 'cal-bcn' },
+                { member_id: 'm-3', calendar_id: 'cal-mad' },
+            ]);
+            return { data: { data: { member_id: 'm-3', calendar_id: 'cal-mad' } } };
+        });
+        await mountCard();
+        selectOf('m-3').vm.$emit('update:modelValue', 'cal-mad');
+        await flushPromises();
+
+        expect(axiosPut).toHaveBeenCalledTimes(1);
+        expect(axiosPut).toHaveBeenCalledWith(`${ORG_URL}/settings/people/m-3/calendar`, {
+            calendar_id: 'cal-mad',
+        });
+        expect(addNotification).toHaveBeenCalledWith('success', 'Holiday calendar updated.');
+        expect(selectOf('m-3').props('modelValue')).toBe('cal-mad');
+    });
+
+    it('sends null when No calendar is chosen', async () => {
+        axiosPut.mockImplementation(async () => {
+            serveCalendars(calendars, [{ member_id: 'm-2', calendar_id: 'cal-bcn' }]);
+            return { data: { data: { member_id: 'm-1', calendar_id: null } } };
+        });
+        await mountCard();
+        selectOf('m-1').vm.$emit('update:modelValue', 'none');
+        await flushPromises();
+
+        expect(axiosPut).toHaveBeenCalledWith(`${ORG_URL}/settings/people/m-1/calendar`, {
+            calendar_id: null,
+        });
+        expect(addNotification).toHaveBeenCalledWith('success', 'Holiday calendar updated.');
+        expect(selectOf('m-1').props('modelValue')).toBe('none');
+    });
+
+    it('does not save when the same calendar is chosen again', async () => {
+        await mountCard();
+        selectOf('m-1').vm.$emit('update:modelValue', 'cal-mad');
+        await flushPromises();
+        expect(axiosPut).not.toHaveBeenCalled();
+    });
+
+    it('keeps the previous calendar and toasts the save error when the change fails', async () => {
+        let reject: (error: Error) => void = () => undefined;
+        axiosPut.mockImplementation(
+            () =>
+                new Promise((_resolve, rejectRequest) => {
+                    reject = rejectRequest;
+                })
+        );
+        await mountCard();
+        selectOf('m-2').vm.$emit('update:modelValue', 'cal-mad');
+        await flushPromises();
+        // While the request runs the chosen value shows and the select is disabled.
+        expect(selectOf('m-2').props('modelValue')).toBe('cal-mad');
+        expect(selectOf('m-2').props('disabled')).toBe(true);
+
+        reject(new Error('network'));
+        await flushPromises();
+        expect(addNotification).toHaveBeenCalledWith(
+            'error',
+            'Couldn’t save your changes. Nothing was changed. Try again.'
+        );
+        expect(addNotification).not.toHaveBeenCalledWith('success', expect.anything());
+        expect(selectOf('m-2').props('modelValue')).toBe('cal-bcn');
+        expect(selectOf('m-2').props('disabled')).toBe(false);
+    });
+
+    it('disables the select with the No calendar placeholder and a tooltip when there are no calendars', async () => {
+        serveCalendars([], []);
+        await mountCard();
+        for (const memberId of ['m-1', 'm-2', 'm-3']) {
+            expect(selectOf(memberId).props('disabled')).toBe(true);
+            expect(selectOf(memberId).props('modelValue')).toBe(undefined);
+            expect(calendarSelect(memberId).textContent).toContain('No calendar');
+        }
+        const cell = row('m-1').querySelector<HTMLElement>(
+            '[data-testid="profitability-settings-calendar-cell"]'
+        );
+        expect(cell?.getAttribute('tabindex')).toBe('0');
+        cell?.focus();
+        await vi.waitFor(() =>
+            expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
+                'Create a holiday calendar first.'
+            )
+        );
+    });
+
+    it('opens the days off dialog in admin mode for the clicked person', async () => {
+        await mountCard();
+        const button = row('m-2').querySelector<HTMLElement>(
+            '[data-testid="profitability-settings-days-off"]'
+        );
+        expect(button?.getAttribute('aria-label')).toBe('Days off and overrides for Bruno');
+        expect(document.body.querySelector('[data-testid="profitability-days-off-dialog"]')).toBe(
+            null
+        );
+        button?.click();
+        await flushPromises();
+
+        const dialog = document.body.querySelector('[role="dialog"]');
+        expect(dialog?.querySelector('[data-testid="profitability-days-off-dialog"]')).not.toBe(
+            null
+        );
+        expect(dialog?.textContent).toContain('Bruno: days off and overrides');
+        // Admin mode: the person's own URLs and the Overrides section, never the self endpoint.
+        const urls = axiosGet.mock.calls.map(([url]) => String(url));
+        expect(urls.some((url) => url.startsWith(`${ORG_URL}/settings/people/m-2/days-off`))).toBe(
+            true
+        );
+        expect(urls.some((url) => url.startsWith(`${ORG_URL}/settings/people/m-2/overrides`))).toBe(
+            true
+        );
+        expect(dialog?.querySelector('[data-testid="profitability-days-off-overrides"]')).not.toBe(
+            null
+        );
+        // The person settings dialog stays closed.
+        expect(document.body.querySelector('[data-testid="profitability-person-dialog"]')).toBe(
+            null
+        );
+    });
+
+    it('closes the days off dialog and returns the focus to the row button', async () => {
+        await mountCard();
+        const button = row('m-1').querySelector<HTMLElement>(
+            '[data-testid="profitability-settings-days-off"]'
+        );
+        button?.click();
+        await flushPromises();
+        document.body
+            .querySelector<HTMLElement>('[data-testid="profitability-days-off-close"]')
+            ?.click();
+        await flushPromises();
+        await vi.waitFor(() =>
+            expect(
+                document.body.querySelector('[data-testid="profitability-days-off-dialog"]')
+            ).toBe(null)
+        );
+        await vi.waitFor(() =>
+            expect(document.activeElement?.getAttribute('data-testid')).toBe(
+                'profitability-settings-days-off'
+            )
+        );
+        expect(document.activeElement?.closest('tr')?.dataset.memberId).toBe('m-1');
+    });
+
     it('shows the load error with a retry', async () => {
+        axiosGet.mockReset();
         axiosGet.mockRejectedValue(new Error('network'));
         await mountCard();
         // The query retries once after 300 ms before it reports the error.
