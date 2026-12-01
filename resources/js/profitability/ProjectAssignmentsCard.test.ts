@@ -4,6 +4,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
 import ProjectAssignmentsCard from './ProjectAssignmentsCard.vue';
+import { NumberField } from '@/packages/ui/src/number-field';
 
 const { pageProps, addNotification } = vi.hoisted(() => ({
     pageProps: {} as Record<string, unknown>,
@@ -29,6 +30,7 @@ vi.mock('axios', () => ({
 }));
 
 const axiosGet = vi.mocked(axios.get);
+const axiosPut = vi.mocked(axios.put);
 
 const ASSIGNMENTS_URL =
     'https://app.example.test/profitability/organizations/org-1/projects/p-1/assignments';
@@ -194,10 +196,46 @@ function cellsOf(testid: string): string[] {
     );
 }
 
+function field(name: string, month: string) {
+    return wrapper!
+        .findAllComponents(NumberField)
+        .find(
+            (item) =>
+                item.find('input').attributes('aria-label') === `${name}, ${month}, assigned hours`
+        );
+}
+
+async function type(name: string, month: string, value: number | null) {
+    const target = field(name, month);
+    if (!target) throw new Error(`No input for ${name} in ${month}`);
+    target.vm.$emit('update:modelValue', value);
+    await settle();
+}
+
+function cellOf(memberId: string, month: string): HTMLElement | null {
+    return document.body.querySelector<HTMLElement>(
+        `[data-testid="profitability-assignments-row"][data-member-id="${memberId}"] [data-month="${month}"]`
+    );
+}
+
+function saveButton(): HTMLButtonElement {
+    return query('profitability-assignments-save') as HTMLButtonElement;
+}
+
+async function openEditor(response = payload()) {
+    share();
+    axiosGet.mockResolvedValue(response);
+    mountCard();
+    await vi.waitFor(() => expect(query('profitability-assignments-edit')).not.toBeNull());
+    query('profitability-assignments-edit')?.click();
+    await settle();
+}
+
 describe('ProjectAssignmentsCard', () => {
     beforeEach(() => {
         for (const key of Object.keys(pageProps)) delete pageProps[key];
         axiosGet.mockReset();
+        axiosPut.mockReset();
         addNotification.mockReset();
         window.history.replaceState(null, '', '/projects/p-1');
     });
@@ -424,5 +462,217 @@ describe('ProjectAssignmentsCard', () => {
         query('profitability-assignments-retry')?.click();
         await vi.waitFor(() => expect(query('profitability-assignments-table')).not.toBeNull());
         expect(axiosGet.mock.calls.length).toBeGreaterThan(calls);
+    });
+
+    it('turns current and future months into inputs and keeps past months read-only', async () => {
+        await openEditor();
+        expect(query('profitability-assignments-edit')).toBeNull();
+        const inputs = all('profitability-assignments-cell') as HTMLInputElement[];
+        // Ana: March to July (5 months); the placeholder row and February stay read-only
+        expect(inputs.map((input) => input.getAttribute('aria-label'))).toEqual([
+            'Ana Ruiz, Mar 2027, assigned hours',
+            'Ana Ruiz, Apr 2027, assigned hours',
+            'Ana Ruiz, May 2027, assigned hours',
+            'Ana Ruiz, Jun 2027, assigned hours',
+            'Ana Ruiz, Jul 2027, assigned hours',
+        ]);
+        expect(inputs[0]?.getAttribute('placeholder')).toBe('0');
+        expect(field('Ana Ruiz', 'Mar 2027')?.props('modelValue')).toBe(80);
+        expect(field('Ana Ruiz', 'Apr 2027')?.props('modelValue')).toBeNull();
+        expect(text(cellOf('m-ana', '2027-02-01'))).toBe('40 h');
+        expect(cellOf('m-ana', '2027-02-01')?.querySelector('span')?.className).toContain(
+            'text-text-secondary'
+        );
+        expect(text(query('profitability-assignments-past-note'))).toBe(
+            'Past months are read-only.'
+        );
+        // Live free hours under each input: 120 h available, 80 h typed in March
+        const free = all('profitability-assignments-free').map(text);
+        expect(free.slice(0, 2)).toEqual(['40 h free', '120 h free']);
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 0');
+        expect(saveButton().disabled).toBe(true);
+    });
+
+    it('blocks a raise above the free hours with the message and the reason', async () => {
+        await openEditor();
+        await type('Ana Ruiz', 'Apr 2027', 130);
+
+        const error = cellOf('m-ana', '2027-04-01')?.querySelector(
+            '[data-testid="profitability-assignments-cell-error"]'
+        );
+        expect(text(error)).toBe('Ana Ruiz has only 120 h free in Apr 2027. Assign 120 h or less.');
+        expect(error?.className).toContain('text-red-700');
+        const caption = cellOf('m-ana', '2027-04-01')?.querySelector(
+            '[data-testid="profitability-assignments-free"]'
+        );
+        expect(text(caption)).toBe('10 h over');
+        expect(caption?.getAttribute('data-over')).toBe('true');
+        expect(saveButton().disabled).toBe(true);
+        expect(text(query('profitability-assignments-status'))).toBe(
+            'Fix the highlighted months before saving.'
+        );
+
+        // Exactly the free hours is accepted
+        await type('Ana Ruiz', 'Apr 2027', 120);
+        expect(query('profitability-assignments-cell-error')).toBeNull();
+        expect(saveButton().disabled).toBe(false);
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 1');
+    });
+
+    it('says there are no free hours when nothing is free', async () => {
+        const response = payload();
+        response.data.data.candidates[0]!.months['2027-05-01'] = {
+            available_seconds: null,
+            assigned_elsewhere_seconds: 0,
+        };
+        await openEditor(response);
+        await type('Ana Ruiz', 'May 2027', 1);
+        expect(text(query('profitability-assignments-cell-error'))).toBe(
+            'Ana Ruiz has no free hours in May 2027.'
+        );
+    });
+
+    it('shows an unchanged over-allocated cell in red without blocking Save', async () => {
+        const response = payload();
+        // Availability dropped to 60 h after Ana got 80 h in March
+        response.data.data.candidates[0]!.months['2027-03-01'] = {
+            available_seconds: 60 * H,
+            assigned_elsewhere_seconds: 0,
+        };
+        await openEditor(response);
+        const caption = cellOf('m-ana', '2027-03-01')?.querySelector(
+            '[data-testid="profitability-assignments-free"]'
+        );
+        expect(text(caption)).toBe('20 h over');
+        expect(caption?.className).toContain('text-red-700');
+        expect(caption?.querySelector('svg')).not.toBeNull();
+        expect(query('profitability-assignments-cell-error')).toBeNull();
+
+        // Lowering it is allowed even while it is still over
+        await type('Ana Ruiz', 'Mar 2027', 70);
+        expect(query('profitability-assignments-cell-error')).toBeNull();
+        expect(saveButton().disabled).toBe(false);
+    });
+
+    it('never disables Save for a plan mismatch', async () => {
+        await openEditor();
+        await type('Ana Ruiz', 'Mar 2027', 50);
+        const checks = all('profitability-assignments-check');
+        expect(checks[1]?.getAttribute('data-status')).toBe('under');
+        expect(text(checks[1])).toBe('30 h left to assign');
+        expect(cellsOf('profitability-assignments-assigned')[1]).toBe('50 h');
+        expect(saveButton().disabled).toBe(false);
+    });
+
+    it('saves only the changed cells, toasts and returns to read-only', async () => {
+        await openEditor();
+        axiosPut.mockResolvedValue({ status: 204 });
+        await type('Ana Ruiz', 'Apr 2027', 10);
+        await type('Ana Ruiz', 'Mar 2027', 80);
+        await type('Ana Ruiz', 'May 2027', 0);
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 1');
+        const reads = axiosGet.mock.calls.length;
+
+        saveButton().click();
+        await settle();
+        expect(axiosPut).toHaveBeenCalledWith(ASSIGNMENTS_URL, {
+            cells: [{ member_id: 'm-ana', month: '2027-04-01', planned_seconds: 10 * H }],
+            removed_member_ids: [],
+        });
+        await vi.waitFor(() => expect(query('profitability-assignments-footer')).toBeNull());
+        expect(addNotification).toHaveBeenCalledWith('success', 'Assignments saved.');
+        expect(all('profitability-assignments-cell')).toHaveLength(0);
+        // Every profitability query was refreshed, this card included
+        expect(axiosGet.mock.calls.length).toBeGreaterThan(reads);
+        await vi.waitFor(() =>
+            expect(document.activeElement).toBe(query('profitability-assignments-edit'))
+        );
+    });
+
+    it('shows the server message under the right cell on a 422 and keeps the values', async () => {
+        await openEditor();
+        axiosPut.mockRejectedValue(
+            Object.assign(new Error('Unprocessable'), {
+                response: {
+                    status: 422,
+                    data: {
+                        message: 'Invalid',
+                        errors: {
+                            'cells.1.planned_seconds': [
+                                'Ana Ruiz has only 9.5 h free in May 2027. Assign 9.5 h or less.',
+                            ],
+                        },
+                    },
+                },
+            })
+        );
+        await type('Ana Ruiz', 'Apr 2027', 10);
+        await type('Ana Ruiz', 'May 2027', 10);
+        saveButton().click();
+        await settle();
+
+        const errors = all('profitability-assignments-cell-error');
+        expect(errors).toHaveLength(1);
+        expect(cellOf('m-ana', '2027-05-01')?.contains(errors[0]!)).toBe(true);
+        expect(text(errors[0])).toBe(
+            'Ana Ruiz has only 9.5 h free in May 2027. Assign 9.5 h or less.'
+        );
+        expect(field('Ana Ruiz', 'May 2027')?.props('modelValue')).toBe(10);
+        expect(query('profitability-assignments-footer')).not.toBeNull();
+        expect(saveButton().disabled).toBe(true);
+        expect(addNotification).not.toHaveBeenCalled();
+
+        // Changing the cell clears the server message
+        await type('Ana Ruiz', 'May 2027', 9.5);
+        expect(query('profitability-assignments-cell-error')).toBeNull();
+        expect(saveButton().disabled).toBe(false);
+    });
+
+    it('toasts a transport error and keeps the values', async () => {
+        await openEditor();
+        axiosPut.mockRejectedValue(new Error('Network Error'));
+        await type('Ana Ruiz', 'Apr 2027', 10);
+        saveButton().click();
+        await settle();
+        expect(addNotification).toHaveBeenCalledWith(
+            'error',
+            'Couldn’t save your changes. Nothing was changed. Try again.'
+        );
+        expect(field('Ana Ruiz', 'Apr 2027')?.props('modelValue')).toBe(10);
+    });
+
+    it('keeps typed values when the window moves and the data refetches', async () => {
+        share();
+        axiosGet.mockImplementation((_url, config) => {
+            const from = (config as { params?: { from?: string } } | undefined)?.params?.from;
+            return Promise.resolve(payload({}, from ?? '2027-02'));
+        });
+        mountCard();
+        await vi.waitFor(() => expect(query('profitability-assignments-edit')).not.toBeNull());
+        query('profitability-assignments-edit')?.click();
+        await settle();
+        await type('Ana Ruiz', 'Apr 2027', 10);
+
+        query('profitability-assignments-next')?.click();
+        await vi.waitFor(() =>
+            expect(text(query('profitability-assignments-window'))).toBe('Aug 2027 – Jan 2028')
+        );
+        query('profitability-assignments-previous')?.click();
+        await vi.waitFor(() =>
+            expect(text(query('profitability-assignments-window'))).toBe('Feb – Jul 2027')
+        );
+        expect(field('Ana Ruiz', 'Apr 2027')?.props('modelValue')).toBe(10);
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 1');
+    });
+
+    it('discards the edits and returns focus to Edit assignments', async () => {
+        await openEditor();
+        await type('Ana Ruiz', 'Apr 2027', 10);
+        query('profitability-assignments-discard')?.click();
+        await settle();
+        expect(query('profitability-assignments-footer')).toBeNull();
+        expect(text(cellOf('m-ana', '2027-04-01'))).toBe('—');
+        expect(document.activeElement).toBe(query('profitability-assignments-edit'));
+        expect(axiosPut).not.toHaveBeenCalled();
     });
 });

@@ -1,8 +1,10 @@
 import axios from 'axios';
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
-import { keepPreviousData, useQuery } from '@tanstack/vue-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/vue-query';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import { isNotFound } from './summaryApi';
+import { validationErrors } from './contractsApi';
+import { cellKey, type ChangedCell } from './assignmentsMath';
 
 // The project's team assignments (09-08, PEOP-01, PEOP-02): six months of planned hours per person,
 // every candidate's availability and the project's monthly plan. A web-group fork route (session
@@ -199,4 +201,57 @@ export function useProjectAssignmentsQuery(
         // Moving the window keeps the shown months until the next ones arrive (no layout jump).
         placeholderData: keepPreviousData,
     });
+}
+
+/** The save body (PUT `<assignments_url>`): only the changed cells and the removed people. */
+export interface SaveAssignmentsBody {
+    cells: ChangedCell[];
+    removed_member_ids: string[];
+}
+
+/** PUT <assignments_url>, 204 on success, 422 with errors keyed `cells.{i}.*` otherwise. */
+export async function saveAssignments(url: string, body: SaveAssignmentsBody): Promise<void> {
+    await axios.put(url, body);
+}
+
+/** The batched save of the card (UI-D26); the card refreshes the profitability queries itself. */
+export function useSaveAssignments() {
+    return useMutation({
+        mutationFn: (input: { url: string; body: SaveAssignmentsBody }) =>
+            saveAssignments(input.url, input.body),
+    });
+}
+
+export interface SaveErrors {
+    /** `cellKey(member_id, month)` -> the server's message for that cell. */
+    cells: Record<string, string>;
+    /** A message that belongs to no cell (`cells`, `removed_member_ids`, `message`), if any. */
+    general: string | null;
+}
+
+const CELL_ERROR = /^cells\.(\d+)\.(planned_seconds|month|member_id)$/;
+
+/**
+ * The 422 messages of a save, mapped back to the cells that were sent (`cells.{i}.*` -> the i-th sent
+ * cell), or null for any other failure (transport, 5xx, 404), which the card reports with a toast.
+ */
+export function cellErrorsFrom422(
+    error: unknown,
+    sentCells: readonly ChangedCell[]
+): SaveErrors | null {
+    const fields = validationErrors(error);
+    if (fields === null) return null;
+    const cells: Record<string, string> = {};
+    let general: string | null = null;
+    for (const [field, message] of Object.entries(fields)) {
+        const match = CELL_ERROR.exec(field);
+        const cell = match ? sentCells[Number(match[1])] : undefined;
+        if (cell) {
+            const key = cellKey(cell.member_id, cell.month);
+            cells[key] ??= message;
+        } else {
+            general ??= message;
+        }
+    }
+    return { cells, general };
 }

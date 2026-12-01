@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue';
 import {
     ChevronLeft,
     ChevronRight,
     CircleCheck,
     Info,
+    OctagonAlert,
     Pencil,
     TriangleAlert,
     Users,
@@ -16,6 +17,8 @@ import Button from '@/packages/ui/src/Buttons/Button.vue';
 import PrimaryButton from '@/packages/ui/src/Buttons/PrimaryButton.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
 import { Badge } from '@/packages/ui/src';
+import { FieldError } from '@/packages/ui/src/field';
+import { NumberField, NumberFieldContent, NumberFieldInput } from '@/packages/ui/src/number-field';
 import {
     Tooltip,
     TooltipContent,
@@ -23,18 +26,51 @@ import {
     TooltipTrigger,
 } from '@/packages/ui/src/tooltip';
 import Card from '@/Components/Common/Card.vue';
+import { useNotificationsStore } from '@/utils/notification';
 import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import { formatHours, formatHoursNumber, formatMonth } from './format';
 import { readQueryParam, replaceQueryParam, t, useProfitabilityProps } from './labels';
-import { isCurrentMonth, monthKey, shiftWindow, WINDOW_SIZE, windowLabel } from './monthWindow';
-import { isNotFound, useProjectAssignmentsQuery, type AssignmentPerson } from './assignmentsApi';
-import { monthTotals, planCheck, rowTotal, type PlanCheckStatus } from './assignmentsMath';
+import {
+    isCurrentMonth,
+    isPastMonth,
+    monthKey,
+    shiftWindow,
+    WINDOW_SIZE,
+    windowLabel,
+} from './monthWindow';
+import {
+    cellErrorsFrom422,
+    isNotFound,
+    useProjectAssignmentsQuery,
+    useSaveAssignments,
+    type CandidateMonth,
+} from './assignmentsApi';
+import {
+    cellError,
+    cellKey,
+    changedCells,
+    freeSeconds,
+    monthTotals,
+    planCheck,
+    rowTotal,
+    unsavedCount,
+    type CellEdit,
+    type PlanCheckStatus,
+} from './assignmentsMath';
+import { hoursFromSeconds, secondsFromHours } from './contractsApi';
+import { useInvalidateProfitability } from './settingsApi';
 
 // Team assignments card on the project page (PEOP-01, PEOP-02, UI-SPEC "Surface 1"). It exists only
 // when the server shares `project.assignments_url` (project managers of the project, Owner, Admin,
 // D-03) and the endpoint answers; a 404 renders nothing. Hours only: no money is ever shown. "This
 // month" and "past" come from the server's `meta.current_month`, never from the browser clock.
+//
+// Edit mode (UI-D14, UI-D17, UI-D26): current and future months become inputs in place, past months
+// stay read-only. Typed values live in `edits` (keyed by person and month), apart from the query
+// data, so moving the window or a background refetch never overwrites them. A raised cell above the
+// person's free hours blocks Save (D-04); the plan check never does (D-02). The server repeats the
+// rule and its 422 messages replace the browser's per cell.
 const props = defineProps<{
     projectId: string;
 }>();
@@ -52,6 +88,10 @@ const numberFormat = computed(() => organization.value?.number_format ?? null);
 
 function hours(seconds: number): string {
     return formatHours(Math.abs(seconds), numberFormat.value);
+}
+
+function hoursNumber(seconds: number): string {
+    return formatHoursNumber(Math.abs(seconds), numberFormat.value);
 }
 
 // Window start in the URL (`?assign_from=YYYY-MM`, UI-D19); null = the server's current month.
@@ -76,8 +116,6 @@ const meta = computed(() => payload.value?.meta ?? null);
 const months = computed(() => meta.value?.months ?? []);
 const currentMonth = computed(() => meta.value?.current_month ?? '');
 const canEdit = computed(() => payload.value?.data.can_edit === true);
-const people = computed<AssignmentPerson[]>(() => payload.value?.data.people ?? []);
-const isEmpty = computed(() => people.value.length === 0);
 const refetching = computed(() => isFetching.value && !isPending.value);
 
 const windowText = computed(() => windowLabel(months.value));
@@ -99,19 +137,235 @@ function goToCurrentWindow() {
     replaceQueryParam(QUERY_KEY, null);
 }
 
-function secondsOf(person: AssignmentPerson, month: string): number {
-    return person.months[month] ?? 0;
+function isPast(month: string): boolean {
+    return currentMonth.value !== '' && isPastMonth(month, currentMonth.value);
 }
 
-function personTotal(person: AssignmentPerson): number {
-    return rowTotal(person.months, months.value);
+// ---- Edit state -------------------------------------------------------------------------------
+
+const editing = ref(false);
+const edits = ref<Record<string, CellEdit>>({});
+const serverErrors = ref<Record<string, string>>({});
+const generalError = ref<string | null>(null);
+
+// Availability per person and month as last loaded, kept across window moves so a typed cell in a
+// month that is no longer visible still counts for the Save gate.
+const availability = ref<Record<string, CandidateMonth>>({});
+const names = ref<Record<string, string>>({});
+
+watch(
+    payload,
+    (current) => {
+        if (!current) return;
+        const nextAvailability = { ...availability.value };
+        const nextNames = { ...names.value };
+        for (const candidate of current.data.candidates) {
+            nextNames[candidate.member_id] = candidate.name;
+            for (const [month, entry] of Object.entries(candidate.months)) {
+                nextAvailability[cellKey(candidate.member_id, month)] = entry;
+            }
+        }
+        for (const person of current.data.people) nextNames[person.member_id] = person.name;
+        availability.value = nextAvailability;
+        names.value = nextNames;
+    },
+    { immediate: true }
+);
+
+interface GridRow {
+    member_id: string;
+    name: string;
+    is_placeholder: boolean;
+    /** This project's seconds per window month as loaded. */
+    loaded: Record<string, number>;
 }
+
+const rows = computed<GridRow[]>(() =>
+    (payload.value?.data.people ?? []).map((person) => ({
+        member_id: person.member_id,
+        name: person.name,
+        is_placeholder: person.is_placeholder,
+        loaded: person.months,
+    }))
+);
+
+const isEmpty = computed(() => rows.value.length === 0 && !editing.value);
+
+function loadedSeconds(row: GridRow, month: string): number {
+    return row.loaded[month] ?? 0;
+}
+
+/** What the grid shows: the typed value when there is one, else the loaded value. */
+function displaySeconds(row: GridRow, month: string): number {
+    const edit = edits.value[cellKey(row.member_id, month)];
+    return edit ? edit.value : loadedSeconds(row, month);
+}
+
+function isEditable(row: GridRow, month: string): boolean {
+    return editing.value && !row.is_placeholder && !isPast(month);
+}
+
+function shownMonths(row: GridRow): Record<string, number> {
+    const shown: Record<string, number> = {};
+    for (const month of months.value) shown[month] = displaySeconds(row, month);
+    return shown;
+}
+
+function personTotal(row: GridRow): number {
+    return rowTotal(shownMonths(row), months.value);
+}
+
+function setCell(row: GridRow, month: string, value: number | null | undefined) {
+    const key = cellKey(row.member_id, month);
+    const seconds = Math.max(0, secondsFromHours(value) ?? 0);
+    const existing = edits.value[key];
+    edits.value = {
+        ...edits.value,
+        [key]: {
+            member_id: row.member_id,
+            month,
+            original: existing ? existing.original : loadedSeconds(row, month),
+            value: seconds,
+        },
+    };
+    if (key in serverErrors.value) {
+        const next = { ...serverErrors.value };
+        delete next[key];
+        serverErrors.value = next;
+    }
+}
+
+function inputValue(row: GridRow, month: string): number | null {
+    const seconds = displaySeconds(row, month);
+    return seconds > 0 ? hoursFromSeconds(seconds) : null;
+}
+
+function availabilityOf(memberId: string, month: string): CandidateMonth {
+    return (
+        availability.value[cellKey(memberId, month)] ?? {
+            available_seconds: null,
+            assigned_elsewhere_seconds: 0,
+        }
+    );
+}
+
+/** The live free-hours caption under an input: "{n} h free" or, below zero, "{n} h over". */
+function freeCaption(row: GridRow, month: string): { over: boolean; text: string } {
+    const info = availabilityOf(row.member_id, month);
+    const free = freeSeconds(
+        info.available_seconds,
+        info.assigned_elsewhere_seconds,
+        displaySeconds(row, month)
+    );
+    return free < 0
+        ? { over: true, text: label('assignments.over', { n: hoursNumber(free) }) }
+        : { over: false, text: label('assignments.free', { n: hoursNumber(free) }) };
+}
+
+// Browser errors of every typed cell, visible or not (D-04: only raised cells can be blocked).
+const clientErrors = computed<Record<string, string>>(() => {
+    const errors: Record<string, string> = {};
+    for (const [key, edit] of Object.entries(edits.value)) {
+        const info = availabilityOf(edit.member_id, edit.month);
+        const problem = cellError({
+            existing: edit.original,
+            typed: edit.value,
+            available: info.available_seconds,
+            elsewhere: info.assigned_elsewhere_seconds,
+        });
+        if (problem === null) continue;
+        const params = {
+            name: names.value[edit.member_id] ?? '',
+            month: formatMonth(edit.month),
+            free: hours(problem.ceilingSeconds),
+        };
+        errors[key] =
+            problem.kind === 'over'
+                ? label('assignments.over_error', params)
+                : label('assignments.no_free_error', params);
+    }
+    return errors;
+});
+
+function errorOf(row: GridRow, month: string): string | null {
+    const key = cellKey(row.member_id, month);
+    return serverErrors.value[key] ?? clientErrors.value[key] ?? null;
+}
+
+const changed = computed(() => changedCells(edits.value));
+const unsaved = computed(() => unsavedCount(changed.value, []));
+const hasCellErrors = computed(
+    () => Object.keys(clientErrors.value).length > 0 || Object.keys(serverErrors.value).length > 0
+);
+
+const { addNotification } = useNotificationsStore();
+const invalidate = useInvalidateProfitability();
+const { mutateAsync, isPending: saving } = useSaveAssignments();
+
+const canSave = computed(
+    () => editing.value && unsaved.value > 0 && !hasCellErrors.value && !saving.value
+);
+
+const editButton = ref<ComponentPublicInstance | null>(null);
+
+function focusEditButton() {
+    void nextTick(() => {
+        const element = editButton.value?.$el;
+        if (element instanceof HTMLElement) element.focus();
+    });
+}
+
+function resetEdits() {
+    edits.value = {};
+    serverErrors.value = {};
+    generalError.value = null;
+}
+
+function startEditing() {
+    resetEdits();
+    editing.value = true;
+}
+
+function discard() {
+    resetEdits();
+    editing.value = false;
+    focusEditButton();
+}
+
+async function save() {
+    const url = assignmentsUrl.value;
+    if (!canSave.value || url === null) return;
+    const cells = changed.value;
+    generalError.value = null;
+    try {
+        await mutateAsync({ url, body: { cells, removed_member_ids: [] } });
+    } catch (failure) {
+        const errors = cellErrorsFrom422(failure, cells);
+        if (errors === null) {
+            addNotification('error', label('common.save_error'));
+        } else {
+            serverErrors.value = errors.cells;
+            generalError.value = errors.general;
+        }
+        return;
+    }
+    addNotification('success', label('assignments.saved'));
+    // The grid leaves edit mode once the fresh figures are in, so the saved values never flicker.
+    await invalidate();
+    resetEdits();
+    editing.value = false;
+    focusEditButton();
+}
+
+function selectAll(event: FocusEvent) {
+    const target = event.target;
+    if (target instanceof HTMLInputElement) target.select();
+}
+
+// ---- Foot rows --------------------------------------------------------------------------------
 
 const assignedByMonth = computed<Record<string, number>>(() =>
-    monthTotals(
-        people.value.map((person) => person.months),
-        months.value
-    )
+    monthTotals(rows.value.map(shownMonths), months.value)
 );
 
 const assignedTotal = computed(() => rowTotal(assignedByMonth.value, months.value));
@@ -141,17 +395,19 @@ const CHECK_STYLE: Record<PlanCheckStatus, { icon: typeof Info; tone: string }> 
 const checks = computed(() =>
     months.value.map((month) => {
         const check = planCheck(assignedByMonth.value[month] ?? 0, plannedOf(month));
-        const n = formatHoursNumber(check.seconds, numberFormat.value);
         return {
             month,
             status: check.status,
-            text: label(`assignments.check.${check.status}`, { n }),
+            text: label(`assignments.check.${check.status}`, { n: hoursNumber(check.seconds) }),
             ...CHECK_STYLE[check.status],
         };
     })
 );
 
+const hasPastMonth = computed(() => months.value.some(isPast));
+
 const EMPTY = '—';
+const OVER_TONE = 'text-red-700 dark:text-red-400';
 
 const gridTemplate = computed(() => ({
     gridTemplateColumns: `minmax(200px, 2fr) repeat(${months.value.length || WINDOW_SIZE}, minmax(112px, 1fr)) minmax(88px, auto)`,
@@ -231,9 +487,11 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                         </Button>
                     </div>
                     <SecondaryButton
-                        v-if="canEdit"
+                        v-if="canEdit && !editing"
+                        ref="editButton"
                         :icon="Pencil"
-                        data-testid="profitability-assignments-edit">
+                        data-testid="profitability-assignments-edit"
+                        @click="startEditing">
                         {{ label('assignments.edit') }}
                     </SecondaryButton>
                 </div>
@@ -275,7 +533,8 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                     v-if="canEdit"
                     type="button"
                     class="mt-4"
-                    data-testid="profitability-assignments-assign-people">
+                    data-testid="profitability-assignments-assign-people"
+                    @click="startEditing">
                     {{ label('assignments.assign_people') }}
                 </PrimaryButton>
             </div>
@@ -317,12 +576,12 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                         </div>
 
                         <div
-                            v-for="person in people"
-                            :key="person.member_id"
+                            v-for="row in rows"
+                            :key="row.member_id"
                             role="row"
                             class="contents"
                             data-testid="profitability-assignments-row"
-                            :data-member-id="person.member_id">
+                            :data-member-id="row.member_id">
                             <div
                                 role="cell"
                                 :class="[
@@ -331,11 +590,11 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                 ]">
                                 <span
                                     class="truncate text-base text-text-primary"
-                                    :title="person.name">
-                                    {{ person.name }}
+                                    :title="row.name">
+                                    {{ row.name }}
                                 </span>
                                 <Badge
-                                    v-if="person.is_placeholder"
+                                    v-if="row.is_placeholder"
                                     class="shrink-0"
                                     data-testid="profitability-assignments-former">
                                     {{ label('common.former_member') }}
@@ -346,15 +605,67 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                 :key="month"
                                 role="cell"
                                 :class="NUMBER_CELL"
-                                data-testid="profitability-assignments-value">
-                                {{
-                                    secondsOf(person, month) > 0
-                                        ? hours(secondsOf(person, month))
-                                        : EMPTY
-                                }}
+                                :data-month="month">
+                                <div
+                                    v-if="isEditable(row, month)"
+                                    class="flex flex-col items-end gap-1">
+                                    <NumberField
+                                        :model-value="inputValue(row, month)"
+                                        :step="0.5"
+                                        :min="0"
+                                        @update:model-value="setCell(row, month, $event)">
+                                        <NumberFieldContent>
+                                            <NumberFieldInput
+                                                class="w-24 text-right tabular-nums"
+                                                placeholder="0"
+                                                :aria-label="
+                                                    label('assignments.cell_aria', {
+                                                        name: row.name,
+                                                        month: formatMonth(month),
+                                                    })
+                                                "
+                                                :aria-invalid="
+                                                    errorOf(row, month) ? 'true' : undefined
+                                                "
+                                                data-testid="profitability-assignments-cell"
+                                                @focus="selectAll" />
+                                        </NumberFieldContent>
+                                    </NumberField>
+                                    <span
+                                        class="inline-flex items-center gap-1 text-xs"
+                                        :class="
+                                            freeCaption(row, month).over
+                                                ? OVER_TONE
+                                                : 'text-text-secondary'
+                                        "
+                                        :data-over="freeCaption(row, month).over"
+                                        data-testid="profitability-assignments-free">
+                                        <OctagonAlert
+                                            v-if="freeCaption(row, month).over"
+                                            class="size-3.5 shrink-0"
+                                            aria-hidden="true" />
+                                        {{ freeCaption(row, month).text }}
+                                    </span>
+                                    <FieldError
+                                        v-if="errorOf(row, month)"
+                                        :class="['max-w-48 text-xs text-right', OVER_TONE]"
+                                        data-testid="profitability-assignments-cell-error">
+                                        {{ errorOf(row, month) }}
+                                    </FieldError>
+                                </div>
+                                <span
+                                    v-else
+                                    :class="editing && isPast(month) ? 'text-text-secondary' : ''"
+                                    data-testid="profitability-assignments-value">
+                                    {{
+                                        displaySeconds(row, month) > 0
+                                            ? hours(displaySeconds(row, month))
+                                            : EMPTY
+                                    }}
+                                </span>
                             </div>
                             <div role="cell" :class="[NUMBER_CELL, 'font-semibold']">
-                                {{ hours(personTotal(person)) }}
+                                {{ hours(personTotal(row)) }}
                             </div>
                         </div>
 
@@ -423,10 +734,52 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                     </div>
                 </div>
                 <p
+                    v-if="editing && hasPastMonth"
+                    class="text-xs text-text-secondary"
+                    data-testid="profitability-assignments-past-note">
+                    {{ label('assignments.past_note') }}
+                </p>
+                <p
                     class="text-xs text-text-secondary"
                     data-testid="profitability-assignments-caption">
                     {{ label('assignments.plan_caption') }}
                 </p>
+                <div
+                    v-if="editing"
+                    class="flex flex-wrap items-center gap-2 border-t border-card-background-separator pt-4"
+                    data-testid="profitability-assignments-footer">
+                    <p
+                        class="mr-auto text-sm tabular-nums"
+                        :class="hasCellErrors ? OVER_TONE : 'text-text-secondary'"
+                        aria-live="polite"
+                        data-testid="profitability-assignments-status">
+                        {{
+                            hasCellErrors
+                                ? label('assignments.save_disabled_reason')
+                                : label('assignments.unsaved', { n: unsaved })
+                        }}
+                    </p>
+                    <p
+                        v-if="generalError"
+                        role="alert"
+                        :class="['w-full text-xs', OVER_TONE]"
+                        data-testid="profitability-assignments-general-error">
+                        {{ generalError }}
+                    </p>
+                    <SecondaryButton
+                        data-testid="profitability-assignments-discard"
+                        @click="discard">
+                        {{ label('common.discard_changes') }}
+                    </SecondaryButton>
+                    <PrimaryButton
+                        type="button"
+                        :loading="saving"
+                        :disabled="!canSave"
+                        data-testid="profitability-assignments-save"
+                        @click="save">
+                        {{ label('assignments.save') }}
+                    </PrimaryButton>
+                </div>
             </div>
         </Card>
     </MainContainer>

@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
-import { fetchAssignments, isNotFound, parseAssignments } from './assignmentsApi';
+import {
+    cellErrorsFrom422,
+    fetchAssignments,
+    isNotFound,
+    parseAssignments,
+    saveAssignments,
+} from './assignmentsApi';
 
 vi.mock('@/utils/useUser', () => ({ getCurrentOrganizationId: () => 'org-1' }));
 
@@ -9,6 +15,59 @@ vi.mock('axios', () => ({
 }));
 
 const axiosGet = vi.mocked(axios.get);
+const axiosPut = vi.mocked(axios.put);
+
+function unprocessable(errors: Record<string, string[]>) {
+    return Object.assign(new Error('Unprocessable'), {
+        response: { status: 422, data: { message: 'Invalid', errors } },
+    });
+}
+
+describe('saveAssignments and cellErrorsFrom422', () => {
+    const sent = [
+        { member_id: 'm-1', month: '2027-03-01', planned_seconds: 7200 },
+        { member_id: 'm-2', month: '2027-04-01', planned_seconds: 3600 },
+    ];
+
+    it('puts the changed cells and removed people', async () => {
+        axiosPut.mockResolvedValueOnce({ status: 204 });
+        await saveAssignments('https://x.test/assignments', {
+            cells: sent,
+            removed_member_ids: ['m-9'],
+        });
+        expect(axiosPut).toHaveBeenCalledWith('https://x.test/assignments', {
+            cells: sent,
+            removed_member_ids: ['m-9'],
+        });
+    });
+
+    it('maps cells.{i}.* messages back to the sent cells', () => {
+        const errors = cellErrorsFrom422(
+            unprocessable({
+                'cells.1.planned_seconds': [
+                    'Ben has only 2 h free in Apr 2027. Assign 2 h or less.',
+                ],
+                'cells.0.month': ['Past months are read-only.'],
+                removed_member_ids: ['Bad id'],
+            }),
+            sent
+        );
+        expect(errors).toEqual({
+            cells: {
+                'm-2|2027-04-01': 'Ben has only 2 h free in Apr 2027. Assign 2 h or less.',
+                'm-1|2027-03-01': 'Past months are read-only.',
+            },
+            general: 'Bad id',
+        });
+    });
+
+    it('is null for anything but a 422', () => {
+        expect(cellErrorsFrom422(new Error('Network Error'), sent)).toBeNull();
+        expect(
+            cellErrorsFrom422(Object.assign(new Error('x'), { response: { status: 500 } }), sent)
+        ).toBeNull();
+    });
+});
 
 function body(
     overrides: Record<string, unknown> = {},
