@@ -1,4 +1,4 @@
-# Touched core files (Phase 2: Sign in with Microsoft, Phase 3: Outlook meetings, Phase 3.1: calendar UX polish, Phase 3.2: appearance, Phase 7: upstream merge and hardening, Phase 8: project hour budgets and profitability)
+# Touched core files (Phase 2: Sign in with Microsoft, Phase 3: Outlook meetings, Phase 3.1: calendar UX polish, Phase 3.2: appearance, Phase 7: upstream merge and hardening, Phase 8: project hour budgets and profitability, Phase 9: people assignment and occupancy)
 
 Ledger for upstream merges. The Phase 7 merge rehearsal (and every later `git merge upstream/main`)
 checks these files first. Everything else the fork adds lives in fork-owned paths (second table).
@@ -503,3 +503,68 @@ section, `sh tests/Tools/m365-merge/ledger-check.sh` reported `e2e/time.spec.ts`
 the ledger. It also reported `config/profitability.php`, `resources/js/Pages/Profitability.vue` and every
 file of the four fork-owned directories as not covered. With this section the check prints
 `ledger-check: OK (modified 43, added 725, conflicts 0)` against upstream `d0f5e745`.
+
+## Phase 9 (People assignment and occupancy)
+
+Phase 9 extends the Phase 8 module, `app/Profitability/`; it adds no module and no provider. Each
+concern has its own web-group route file in the module (`planning-calendars.php`,
+`planning-days-off.php`, `planning-overrides.php`, `planning-allocations.php`,
+`planning-occupancy.php`, `planning-my-assignments.php`, all under `app/Profitability/routes/`), loaded
+by the existing provider: session and CSRF, never under `api/`. The Dashboard card reads a second
+shared prop, `workPlanning`, from the fork middleware
+`app/Profitability/Http/Middleware/ShareWorkPlanningInertiaData.php`, which the fork provider pushes onto
+the `web` group; core `ShareInertiaData` stays untouched. No core route is added and `openapi.json` does
+not change. Backend names say "allocation" (Phase 8 owns "assignment" for project and account
+managers); the UI says "assignments". `tests/Unit/Profitability/ProfitabilityIsolationTest.php` keeps
+checking these rules on every CI run.
+
+### Core files edited
+
+| File | Change | Plan | Re-apply after an upstream merge |
+| --- | --- | --- | --- |
+| `resources/js/Pages/Dashboard.vue` | One import (`MyAssignmentsCard` from `@/profitability/MyAssignmentsCard.vue`) and one `<MyAssignmentsCard />` element between the card grid `MainContainer` and the `MainContainer` of `ThisWeekOverview`. The card renders nothing unless the shared `workPlanning` prop is enabled for the caller. | 09-15 | Take upstream's file, then re-add the import and the element before the This week container. |
+| `resources/js/Pages/ProjectShow.vue` | A second fork element: one import (`ProjectAssignmentsCard` from `@/profitability/ProjectAssignmentsCard.vue`) and one `<ProjectAssignmentsCard :project-id="projectId" />` right after the Phase 8 `<ProjectSummaryCard :project-id="projectId" />`. The card renders nothing unless the shared `profitability` prop carries the project's assignments URL. | 09-11 | Take upstream's file, re-add the Phase 8 summary card (see the Phase 8 table), then this import and element right after it. |
+
+### Core files edited earlier and changed again
+
+| File | Change | Plan |
+| --- | --- | --- |
+| `lang/en/profitability.php`, `lang/es/profitability.php` | The Phase 9 groups (assignments, occupancy, my assignments, days off, holiday calendars and overrides under `admin`), with the same keys in both files (`ProfitabilityLangTest`). Fork files since 08-02, so no upstream conflict is expected. | 09-03 |
+
+### New files inside core directories
+
+| File | Content | Plan |
+| --- | --- | --- |
+| `e2e/profitability-people.spec.ts` | Browser proofs of Phase 9: an Admin creates a holiday calendar and assigns it to a person; a project manager is blocked above the person's free hours, then saves; an employee sees the Dashboard card and marks days off; the project manager and the employee see no money. | 09-17 |
+
+### Fork-owned paths
+
+| Path | Phase 9 content |
+| --- | --- |
+| `app/Profitability/` | The planning tables (holiday calendars and holidays, the calendar of each person, days off, absence overrides, project allocations) in `2026_12_02_000001_create_profitability_planning_tables.php`, the absence loader and resolver, the availability, allocation, occupancy and over-allocation services, six controllers (holiday calendars, days off, overrides, project allocations, Occupancy view, my assignments), their requests, the six `planning-*.php` route files and the `ShareWorkPlanningInertiaData` middleware. |
+| `resources/js/profitability/` | The Team assignments card of the project page, the Occupancy view, the My assignments Dashboard card, the days off dialog, the holiday calendars card and editor, the allocation meter and their API clients, each with its Vitest spec. |
+| `tests/Feature/Profitability/` | Feature tests of the planning routes and services, including `PlanningAuthorizationMatrixTest` (the 21 Phase 9 routes against every scope, route canary, money-key, note, member and project scans, 09-17). |
+| `tests/Unit/Profitability/` | Unit tests of the absence resolver, the allocation rules, the available hours calculator and the isolation canaries. |
+
+### Hot files deliberately not touched
+
+No Phase 9 commit edits these: `routes/web.php`, `routes/api.php`, `openapi.json`,
+`app/Service/PermissionStore.php`, `app/Enums/Role.php`, `app/Http/Middleware/ShareInertiaData.php`,
+`resources/js/Components/Dashboard/DashboardCard.vue` and `resources/js/packages/ui/src/Modal.vue`.
+Project managers and Owner/Admin access come from the Phase 8 access scope; core roles and permissions
+stay as upstream ships them. The Dashboard card and the dialogs reuse the core card and modal
+components without changing them.
+
+### Reconciliation (09-17)
+
+Checked against the real tree before the release:
+`git diff --name-only ec9b94fa HEAD -- . ':!app/Profitability' ':!resources/js/profitability' ':!tests/Feature/Profitability' ':!tests/Unit/Profitability' ':!docs' ':!.planning'`
+(base `ec9b94fa`, the parent of the first Phase 9 commit `19e8c43a`) lists five paths. Each one has a
+row above: the core files edited `resources/js/Pages/Dashboard.vue` (09-15) and
+`resources/js/Pages/ProjectShow.vue` (09-11), the fork language files `lang/en/profitability.php` and
+`lang/es/profitability.php` (09-03), and the new `e2e/profitability-people.spec.ts` (09-17). None of
+the hot files above appears in the diff. Before this section, `sh tests/Tools/m365-merge/ledger-check.sh`
+reported `resources/js/Pages/Dashboard.vue` as not in the ledger and `e2e/profitability-people.spec.ts`
+as not covered. With this section the check prints
+`ledger-check: OK (modified 44, added 804, conflicts 0)` against upstream `ec74a1d8`
+(merge base `d0f5e745`).
