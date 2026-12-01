@@ -468,7 +468,40 @@ Plans:
   4. Available hours and chargeability come from working week minus holidays and days off, with no double count from time logged on absence projects.
   5. Owner/Admin and project managers see an Occupancy tab (per person and month: available, assigned, logged, free/over); each employee sees their assignment per project on their Dashboard, without money.
 
-**Plans**: TBD
+**Plans**: 18 plans
+
+Plans:
+**Wave 1**
+- [ ] 09-01-PLAN.md — Tracer: six planning tables with cascades, models, AbsenceLoader from the database (PEOP-03, PEOP-04, PEOP-01; D-01, D-05, D-07, D-13)
+- [ ] 09-02-PLAN.md — Pure rules: absent-day precedence, availability minus absent dates, over-allocation decision, planned hours with projection (PEOP-04, PEOP-02, PEOP-01; D-02, D-04, D-11, D-12)
+- [ ] 09-03-PLAN.md — Complete en/es copy of Phase 9 and the five Phase 8 absence strings rewritten (PEOP-01..06; D-08, D-13)
+- [ ] 09-04-PLAN.md — AccessScope: occupancy view and allocation editing; Phase 8 route canary scoped, Phase 9 controllers declared (PEOP-01, PEOP-05; D-03, D-09)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 09-05-PLAN.md — AvailabilityService and allocation totals; chargeability switched to calendar absence (PEOP-04, PEOP-02; D-07, D-08)
+- [ ] 09-06-PLAN.md — Holiday calendars API for Owner/Admin, one calendar per person (PEOP-03; D-05, D-13)
+- [ ] 09-07-PLAN.md — workPlanning shared prop, per-scope label groups, assignments URL, labels.ts and month window (PEOP-06, PEOP-05, PEOP-01; D-10)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 09-08-PLAN.md — Project allocations API: locked save, over-allocation 422, past months, removal (PEOP-01, PEOP-02; D-01..D-04, D-14..D-16)
+- [ ] 09-09-PLAN.md — Days off (self and admin) and overrides API with the over-allocation notice (PEOP-03; D-04, D-06, D-07, D-11)
+- [ ] 09-10-PLAN.md — Occupancy and My assignments APIs, logged hours by Madrid month (PEOP-05, PEOP-06; D-09, D-10, D-14)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 09-11-PLAN.md — Team assignments card on the project page (PEOP-01, PEOP-02)
+- [ ] 09-12-PLAN.md — Occupancy tab and AllocationMeter (PEOP-05)
+- [ ] 09-13-PLAN.md — Holiday calendars card and editor in Settings (PEOP-03)
+- [ ] 09-14-PLAN.md — Days off dialog, self and admin modes with overrides (PEOP-03, PEOP-06)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 09-15-PLAN.md — My assignments card on the Dashboard (PEOP-06)
+- [ ] 09-16-PLAN.md — Holiday calendar column and days-off entry in the Settings People table (PEOP-03)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 09-17-PLAN.md — Phase 9 authorization matrix with route canary, browser proofs, Phase 9 ledger with ledger-check OK
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 09-18-PLAN.md — Release: pin the green image, Dokploy deploy, public checks, Spanish owner message and checklist
 
 ## Progress
 
@@ -487,4 +520,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 6. Out-of-Sync Detection | done | Complete | 2026-11-25 |
 | 7. Hardening & Release | 7/7 | Complete (owner UAT pending) | 2026-11-27 |
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
-| 9. People Assignment & Occupancy | 0/TBD | Not started | - |
+| 9. People Assignment & Occupancy | 0/18 | Planned | - |
