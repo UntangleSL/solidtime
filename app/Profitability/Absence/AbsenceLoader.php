@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Profitability\Absence;
 
+use App\Profitability\Enums\AbsenceOverrideKind;
+use App\Profitability\Models\MemberAbsenceOverride;
 use App\Profitability\Models\MemberDayOff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Loads the absence inputs of many members of one organization for a local date range (D-05, D-07):
- * the holidays of each member's calendar inside the range, the member's day-off ranges and the override
- * ranges that overlap the range. Ranges come back as stored (unclipped), dates as Y-m-d.
+ * the holidays of each member's calendar inside the range, the member's day-off ranges and the "works"
+ * and "extra day off" override ranges that overlap the range. Ranges come back as stored (unclipped),
+ * dates as Y-m-d. Exactly three queries for any non-empty member list.
  *
  * Inputs only: the rule that turns them into absent days lives in AbsenceResolver (09-02). Every query is
  * set-based and scoped by organization: the loader never queries per member and never writes.
@@ -65,6 +68,29 @@ class AbsenceLoader
             $memberId = (string) $dayOff->member_id;
             if (isset($result[$memberId])) {
                 $result[$memberId]['days_off'][] = [$this->dateString($dayOff->starts_on), $this->dateString($dayOff->ends_on)];
+            }
+        }
+
+        // One query for both override kinds: works makes days working, day_off adds extra absence
+        $overrides = MemberAbsenceOverride::query()
+            ->where('organization_id', '=', $organizationId)
+            ->whereIn('member_id', $memberIds)
+            ->where('starts_on', '<=', $toDate)
+            ->where('ends_on', '>=', $fromDate)
+            ->orderBy('starts_on')
+            ->orderBy('ends_on')
+            ->toBase()
+            ->get(['member_id', 'kind', 'starts_on', 'ends_on']);
+        foreach ($overrides as $override) {
+            $memberId = (string) $override->member_id;
+            if (! isset($result[$memberId])) {
+                continue;
+            }
+            $range = [$this->dateString($override->starts_on), $this->dateString($override->ends_on)];
+            if ($override->kind === AbsenceOverrideKind::Works->value) {
+                $result[$memberId]['works'][] = $range;
+            } elseif ($override->kind === AbsenceOverrideKind::DayOff->value) {
+                $result[$memberId]['extra'][] = $range;
             }
         }
 
