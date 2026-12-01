@@ -7,14 +7,15 @@ namespace App\Profitability\Reporting;
 use Carbon\CarbonImmutable;
 
 /**
- * Available working time of one person over a local date range, before absence is deducted (D-13, A9).
+ * Available working time of one person over a local date range (D-13, A9, D-08).
  *
  * Every Monday to Friday of the range contributes one fifth of the weekly seconds of the working week in
  * force that day: the row with the greatest effective_from on or before the day. Days before the first
- * row contribute nothing; weekends never count. The share is summed exactly and rounded once.
+ * row contribute nothing; weekends and absent dates never count. The share is summed exactly and rounded
+ * once.
  *
- * Public holidays are not known here: until the next phase brings holiday calendars they come in as time
- * logged on a "Festivo" absence project, which the caller deducts like any other absence (D-06).
+ * Holidays of the person's calendar and their marked days off arrive as absent dates from AbsenceResolver
+ * and are skipped like weekends (D-07, D-08). Time logged on absence projects is no longer deducted.
  *
  * Pure: no database, no clock.
  */
@@ -24,9 +25,10 @@ final class AvailableHoursCalculator
      * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int}>  $workWeeks  any order
      * @param  CarbonImmutable  $from  first local date (inclusive)
      * @param  CarbonImmutable  $to  last local date (inclusive)
+     * @param  array<string, true>  $absentDates  Y-m-d dates the person is absent (AbsenceResolver::absentDates)
      * @return int|null null when no working week is in force on or before $to
      */
-    public static function availableSeconds(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to): ?int
+    public static function availableSeconds(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to, array $absentDates = []): ?int
     {
         $toDate = $to->format('Y-m-d');
 
@@ -52,7 +54,7 @@ final class AvailableHoursCalculator
             while ($index + 1 < $count && $rows[$index + 1]['date'] <= $date) {
                 $index++;
             }
-            if ($index < 0 || $day->isWeekend()) {
+            if ($index < 0 || $day->isWeekend() || isset($absentDates[$date])) {
                 continue;
             }
             $total += $rows[$index]['weekly_seconds'] / 5;
