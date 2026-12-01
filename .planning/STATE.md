@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 current_phase: 09
 current_phase_name: People Assignment & Occupancy
 status: ready_to_discuss
-stopped_at: Phase 8 executed (20 plans), verified (human_needed: owner UAT) and released (sha-d81587b)
-last_updated: "2026-11-27T18:00:51.010Z"
+stopped_at: Phase 9 context gathered
+last_updated: "2026-12-01T11:57:10.252Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 8 complete; owner UAT checklist pending
-state_head: 07b7378162a6dce026ce5b416e301a850a5a4422
+state_head: 3b5b68d9560db6c77b9825d3cee469b8aa36823e
 progress:
   total_phases: 11
   completed_phases: 10
   total_plans: 118
-  completed_plans: 98
-  percent: 82
+  completed_plans: 118
+  percent: 91
 ---
 
 Total Phases: 5
@@ -34,7 +34,7 @@ Plan: Not planned
 Status: Ready to discuss
 Last activity: 2026-11-27 — Phase 8 complete (20/20 plans, verification human_needed: owner UAT in 08-VERIFICATION.md); release sha-d81587b live
 
-Progress: [████████░░] 82%
+Progress: [█████████░] 91%
 
 ## Performance Metrics
 
@@ -175,6 +175,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-27T18:00:50.245Z
-Stopped at: Phase 8 planned (20 plans, 8 waves)
-Resume file: .planning/phases/08-project-hour-budgets-profitability/08-01-PLAN.md
+Last session: 2026-12-01T11:57:08.915Z
+Stopped at: Phase 9 context gathered
+Resume file: .planning/phases/09-people-assignment-occupancy/09-CONTEXT.md
