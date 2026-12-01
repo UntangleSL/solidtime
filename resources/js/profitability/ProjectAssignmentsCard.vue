@@ -29,6 +29,7 @@ import { formatHours, formatHoursNumber, formatMonth } from './format';
 import { readQueryParam, replaceQueryParam, t, useProfitabilityProps } from './labels';
 import { isCurrentMonth, monthKey, shiftWindow, WINDOW_SIZE, windowLabel } from './monthWindow';
 import { isNotFound, useProjectAssignmentsQuery, type AssignmentPerson } from './assignmentsApi';
+import { monthTotals, planCheck, rowTotal, type PlanCheckStatus } from './assignmentsMath';
 
 // Team assignments card on the project page (PEOP-01, PEOP-02, UI-SPEC "Surface 1"). It exists only
 // when the server shares `project.assignments_url` (project managers of the project, Owner, Admin,
@@ -102,21 +103,18 @@ function secondsOf(person: AssignmentPerson, month: string): number {
     return person.months[month] ?? 0;
 }
 
-function rowTotal(person: AssignmentPerson): number {
-    return months.value.reduce((sum, month) => sum + secondsOf(person, month), 0);
+function personTotal(person: AssignmentPerson): number {
+    return rowTotal(person.months, months.value);
 }
 
-const assignedByMonth = computed<Record<string, number>>(() => {
-    const totals: Record<string, number> = {};
-    for (const month of months.value) {
-        totals[month] = people.value.reduce((sum, person) => sum + secondsOf(person, month), 0);
-    }
-    return totals;
-});
-
-const assignedTotal = computed(() =>
-    months.value.reduce((sum, month) => sum + (assignedByMonth.value[month] ?? 0), 0)
+const assignedByMonth = computed<Record<string, number>>(() =>
+    monthTotals(
+        people.value.map((person) => person.months),
+        months.value
+    )
 );
+
+const assignedTotal = computed(() => rowTotal(assignedByMonth.value, months.value));
 
 function plannedOf(month: string): number | null {
     return payload.value?.data.planned[month] ?? null;
@@ -132,21 +130,8 @@ const plannedTotal = computed<number | null>(() => {
     return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0);
 });
 
-type CheckStatus = 'match' | 'under' | 'over' | 'no_plan';
-
 // Plan check per month (D-02): a difference is a warning and never blocks saving.
-function localPlanCheck(
-    assigned: number,
-    planned: number | null
-): { status: CheckStatus; seconds: number } {
-    if (planned === null) return { status: 'no_plan', seconds: 0 };
-    if (assigned === planned) return { status: 'match', seconds: 0 };
-    return assigned < planned
-        ? { status: 'under', seconds: planned - assigned }
-        : { status: 'over', seconds: assigned - planned };
-}
-
-const CHECK_STYLE: Record<CheckStatus, { icon: typeof Info; tone: string }> = {
+const CHECK_STYLE: Record<PlanCheckStatus, { icon: typeof Info; tone: string }> = {
     match: { icon: CircleCheck, tone: 'text-green-800 dark:text-green-400' },
     under: { icon: TriangleAlert, tone: 'text-amber-800 dark:text-amber-400' },
     over: { icon: TriangleAlert, tone: 'text-amber-800 dark:text-amber-400' },
@@ -155,7 +140,7 @@ const CHECK_STYLE: Record<CheckStatus, { icon: typeof Info; tone: string }> = {
 
 const checks = computed(() =>
     months.value.map((month) => {
-        const check = localPlanCheck(assignedByMonth.value[month] ?? 0, plannedOf(month));
+        const check = planCheck(assignedByMonth.value[month] ?? 0, plannedOf(month));
         const n = formatHoursNumber(check.seconds, numberFormat.value);
         return {
             month,
@@ -369,7 +354,7 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                 }}
                             </div>
                             <div role="cell" :class="[NUMBER_CELL, 'font-semibold']">
-                                {{ hours(rowTotal(person)) }}
+                                {{ hours(personTotal(person)) }}
                             </div>
                         </div>
 
