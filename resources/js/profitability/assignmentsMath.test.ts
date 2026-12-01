@@ -136,7 +136,7 @@ describe('changedCells and unsavedCount', () => {
 
 describe('monthTotals and rowTotal', () => {
     const months = ['2027-03-01', '2027-04-01'];
-    const rows = [
+    const rows: Record<string, number>[] = [
         { '2027-03-01': 10 * H, '2027-04-01': 5 * H, '2027-09-01': 99 * H },
         { '2027-03-01': 2 * H },
     ];
