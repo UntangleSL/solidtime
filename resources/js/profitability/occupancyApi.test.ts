@@ -5,6 +5,7 @@ import {
     overMonthCount,
     parseOccupancy,
     parseOccupancyRow,
+    sortRows,
     type OccupancyRow,
 } from './occupancyApi';
 
@@ -179,5 +180,55 @@ describe('overMonthCount and freeForSort', () => {
         expect(freeForSort(row.months[0])).toBe(-10 * H);
         expect(freeForSort(row.months[3])).toBeNull();
         expect(freeForSort(undefined)).toBeNull();
+    });
+});
+
+describe('sortRows', () => {
+    function person(id: string, name: string, available: number | null, assigned: number) {
+        return {
+            member_id: id,
+            name,
+            is_placeholder: false,
+            months: [
+                month({ available_seconds: available, assigned_seconds: assigned }),
+                month({ month: '2027-04-01', available_seconds: 100 * H, assigned_seconds: 0 }),
+            ],
+        } satisfies OccupancyRow;
+    }
+
+    // Server order is not trusted (PostgreSQL orders uuids, not insertion)
+    const rows: OccupancyRow[] = [
+        person('m-3', 'carla', 120 * H, 20 * H),
+        person('m-1', 'Bo', null, 0),
+        person('m-2', 'Ana', 120 * H, 130 * H),
+        person('m-4', 'Dan', 120 * H, 20 * H),
+        person('m-5', 'Eve', 120 * H, 120 * H),
+    ];
+
+    it('by name, case-insensitive, by default', () => {
+        expect(sortRows(rows, { by: 'name' }).map((row) => row.name)).toEqual([
+            'Ana',
+            'Bo',
+            'carla',
+            'Dan',
+            'Eve',
+        ]);
+    });
+
+    it('by a month: most free first, over after full, no working week last, ties by name', () => {
+        expect(sortRows(rows, { by: 'month', month: '2027-03-01' }).map((row) => row.name)).toEqual(
+            ['carla', 'Dan', 'Eve', 'Ana', 'Bo']
+        );
+    });
+
+    it('accepts a YYYY-MM month key and leaves the input untouched', () => {
+        const before = rows.map((row) => row.member_id);
+        expect(sortRows(rows, { by: 'month', month: '2027-03' })[0]?.name).toBe('carla');
+        expect(rows.map((row) => row.member_id)).toEqual(before);
+    });
+
+    it('same name sorts by member id', () => {
+        const twins = [person('m-b', 'Ana', 1, 0), person('m-a', 'Ana', 1, 0)];
+        expect(sortRows(twins, { by: 'name' }).map((row) => row.member_id)).toEqual(['m-a', 'm-b']);
     });
 });

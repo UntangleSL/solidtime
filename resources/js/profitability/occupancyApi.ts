@@ -203,3 +203,34 @@ export function freeForSort(cell: OccupancyMonth | null | undefined): number | n
     if (!cell || cell.available_seconds === null) return null;
     return cell.available_seconds - cell.assigned_seconds;
 }
+
+/** The table order: name ascending (default) or free hours of one visible month, most free first. */
+export type OccupancySort = { by: 'name' } | { by: 'month'; month: string };
+
+function byName(a: OccupancyRow, b: OccupancyRow): number {
+    const names = a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
+    if (names !== 0) return names;
+    // Same name: the member id keeps the order stable whatever order the server sent.
+    return a.member_id < b.member_id ? -1 : a.member_id > b.member_id ? 1 : 0;
+}
+
+/**
+ * A sorted copy of the rows. By month: free hours descending (an over-allocated person has negative
+ * free hours, so sorts after everybody with free hours), people without a working week that month
+ * last, ties by name. Never mutates the input.
+ */
+export function sortRows(rows: readonly OccupancyRow[], sort: OccupancySort): OccupancyRow[] {
+    const sorted = [...rows];
+    if (sort.by === 'name') return sorted.sort(byName);
+    const key = sort.month.slice(0, 7);
+    const free = (row: OccupancyRow) =>
+        freeForSort(row.months.find((cell) => cell.month.slice(0, 7) === key));
+    return sorted.sort((a, b) => {
+        const freeA = free(a);
+        const freeB = free(b);
+        if (freeA === null && freeB !== null) return 1;
+        if (freeB === null && freeA !== null) return -1;
+        if (freeA !== null && freeB !== null && freeA !== freeB) return freeB - freeA;
+        return byName(a, b);
+    });
+}

@@ -362,4 +362,157 @@ describe('OccupancyView', () => {
         expect(content).not.toMatch(/[€$£¥]/);
         expect(content).toContain('h');
     });
+
+    it('sorts by name first, then by free hours of a clicked month with aria-sort', async () => {
+        share();
+        respond([
+            person({ member_id: 'm-3', name: 'Carla', months: months([{ assigned_seconds: 0 }]) }),
+            person({
+                member_id: 'm-1',
+                name: 'Ana',
+                months: months([{ assigned_seconds: 130 * H }]),
+            }),
+            person({
+                member_id: 'm-2',
+                name: 'Bo',
+                months: months([{ available_seconds: null, assigned_seconds: 0 }]),
+            }),
+            person({
+                member_id: 'm-4',
+                name: 'Dan',
+                months: months([{ assigned_seconds: 60 * H }]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        expect(rowNames()).toEqual(['Ana', 'Bo', 'Carla', 'Dan']);
+        expect(query('profitability-occupancy-person-header')?.getAttribute('aria-sort')).toBe(
+            'ascending'
+        );
+        const march = all('profitability-occupancy-month-header')[0] as HTMLElement;
+        expect(march.getAttribute('aria-sort')).toBe('none');
+
+        (query('profitability-occupancy-sort-month', march) as HTMLElement).click();
+        await settle();
+
+        // Carla 120 h free, Dan 60 h free, Ana 10 h over, Bo without a working week last
+        expect(rowNames()).toEqual(['Carla', 'Dan', 'Ana', 'Bo']);
+        expect(march.getAttribute('aria-sort')).toBe('descending');
+        expect(query('profitability-occupancy-person-header')?.getAttribute('aria-sort')).toBe(
+            'none'
+        );
+        expect(all('profitability-occupancy-month-header')[1]?.getAttribute('aria-sort')).toBe(
+            'none'
+        );
+
+        (query('profitability-occupancy-sort-name') as HTMLElement).click();
+        await settle();
+        expect(rowNames()).toEqual(['Ana', 'Bo', 'Carla', 'Dan']);
+    });
+
+    it('offers no filter for 10 people', async () => {
+        share();
+        respond(
+            Array.from({ length: 10 }, (_, index) =>
+                person({ member_id: `m-${index}`, name: `Person ${index}` })
+            )
+        );
+        mountView();
+        await settle();
+
+        expect(all('profitability-occupancy-row')).toHaveLength(10);
+        expect(query('profitability-occupancy-filter')).toBeNull();
+    });
+
+    it('filters 11 people by name, and Show all clears a filter without matches', async () => {
+        share();
+        respond([
+            ...Array.from({ length: 10 }, (_, index) =>
+                person({ member_id: `m-${index}`, name: `Person ${index}` })
+            ),
+            person({ member_id: 'm-ana', name: 'Ana Lopez' }),
+        ]);
+        mountView();
+        await settle();
+
+        const input = query('profitability-occupancy-filter') as HTMLInputElement;
+        expect(input).not.toBeNull();
+        expect(input.getAttribute('aria-label')).toBe('Filter people');
+
+        input.value = 'lopez';
+        input.dispatchEvent(new Event('input'));
+        await settle();
+        expect(rowNames()).toEqual(['Ana Lopez']);
+
+        input.value = 'nobody';
+        input.dispatchEvent(new Event('input'));
+        await settle();
+        expect(all('profitability-occupancy-row')).toHaveLength(0);
+        expect(text('profitability-occupancy-filter-empty')).toContain(
+            'No people match this filter.'
+        );
+
+        (query('profitability-occupancy-show-all') as HTMLElement).click();
+        await settle();
+        expect(all('profitability-occupancy-row')).toHaveLength(11);
+        expect((query('profitability-occupancy-filter') as HTMLInputElement).value).toBe('');
+    });
+
+    it('flags a person over in any visible month with the number of months', async () => {
+        share();
+        respond([
+            person({
+                months: months([{ assigned_seconds: 130 * H }, {}, { assigned_seconds: 121 * H }]),
+            }),
+            person({ member_id: 'm-2', name: 'Bo' }),
+        ]);
+        mountView();
+        await settle();
+
+        const flags = all('profitability-occupancy-row-flag');
+        expect(flags).toHaveLength(1);
+        expect(flags[0]?.getAttribute('aria-label')).toBe('Over-allocated in 2 months');
+        expect(flags[0]?.getAttribute('tabindex')).toBe('0');
+        expect(flags[0]?.className).toContain('text-red-700');
+        expect(flags[0]?.closest('[data-testid="profitability-occupancy-row"]')).toBe(
+            all('profitability-occupancy-row')[0]
+        );
+        // The over status line is focusable so its tooltip is reachable by keyboard
+        expect(query('profitability-occupancy-over')?.getAttribute('tabindex')).toBe('0');
+    });
+
+    it('shows only "No working week" in a cell without a week, with Set in Settings for an Owner', async () => {
+        share('owner');
+        respond([
+            person({
+                member_id: 'm-7',
+                months: months([{ available_seconds: null, assigned_seconds: 8 * H }]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        const row = all('profitability-occupancy-row')[0] as HTMLElement;
+        const march = cell(row, '2027-03-01');
+        expect(march.getAttribute('data-status')).toBe('no_week');
+        expect(query('profitability-allocation-meter', march)).toBeNull();
+        expect(query('profitability-occupancy-logged', march)).toBeNull();
+        expect(text('profitability-occupancy-no-working-week', march)).toContain('No working week');
+        const link = query('profitability-occupancy-set-in-settings', march);
+        expect(link?.textContent?.trim()).toBe('Set in Settings');
+        const href = new URL(link?.getAttribute('href') ?? '', 'https://app.example.test');
+        expect(href.searchParams.get('view')).toBe('settings');
+        expect(href.searchParams.get('member')).toBe('m-7');
+    });
+
+    it('a project manager sees "No working week" without the Settings link', async () => {
+        share('pm');
+        respond([person({ months: months([{ available_seconds: null }]) })]);
+        mountView();
+        await settle();
+
+        expect(text('profitability-occupancy-no-working-week')).toBe('No working week');
+        expect(query('profitability-occupancy-set-in-settings')).toBeNull();
+    });
 });
