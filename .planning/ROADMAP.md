@@ -460,8 +460,13 @@ Plans:
 
 **Goal**: As Untangle management, I want to assign people to projects with planned hours per month and see each person's occupancy, using each employee's holiday calendar and days off, so that we plan capacity; each employee sees their own assignment and available hours per project.
 **Depends on**: Phase 8
-**Requirements**: TBD (to be defined in discuss-phase)
-**Success Criteria**: TBD
+**Requirements**: PEOP-01, PEOP-02, PEOP-03, PEOP-04, PEOP-05, PEOP-06
+**Success Criteria** (what must be TRUE):
+  1. A project manager assigns people to their project with hours per month and sees whether the month's assignments match the project's monthly plan.
+  2. An assignment that would exceed a person's available hours that month is rejected; months that become over-allocated later are flagged in red.
+  3. Admin manages holiday calendars and assigns one per person; each person marks their days off; per-person overrides let a holiday be worked or a different calendar be followed for a while.
+  4. Available hours and chargeability come from working week minus holidays and days off, with no double count from time logged on absence projects.
+  5. Owner/Admin and project managers see an Occupancy tab (per person and month: available, assigned, logged, free/over); each employee sees their assignment per project on their Dashboard, without money.
 
 **Plans**: TBD
 
