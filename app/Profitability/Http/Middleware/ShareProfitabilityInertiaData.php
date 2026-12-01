@@ -24,11 +24,16 @@ use Symfony\Component\HttpFoundation\Response;
  * - With access, on every page: `enabled`, `url` (nav href), `views` (the tabs of the page) and the nav
  *   label only.
  * - On the project page, only when the route project belongs to the current organization and the
- *   scope may view it: `organization_url`, `project.summary_url` and the label tree.
+ *   scope may view it: `organization_url`, `project.summary_url` and the label tree, plus
+ *   `project.assignments_url` only when the scope may edit that project's allocations (Owner, Admin,
+ *   project manager of the project; D-03).
  * - On the profitability page: `organization_url` and the label tree.
  *
  * The label tree holds the `money` group only for scopes with money and the `admin` group only for
- * Owner/Admin, so the copy never hints at money a scope cannot see.
+ * Owner/Admin, so the copy never hints at money a scope cannot see. The Phase 9 `assignments` and
+ * `occupancy` groups go only to scopes that may view occupancy (Owner, Admin, any project manager;
+ * D-09), and the employee groups `my_assignments` and `days_off` never go here: every member gets
+ * them through the separate `workPlanning` prop (ShareWorkPlanningInertiaData, UI-D23).
  *
  * Only flags, URLs and copy go in: never a figure, never another user's id, never a money key.
  *
@@ -77,9 +82,13 @@ class ShareProfitabilityInertiaData
                 $project = $this->visibleProject($request, $organization, $scope);
                 if ($project !== null) {
                     $data['organization_url'] = $organizationUrl;
+                    $projectUrl = $organizationUrl.'/projects/'.$project->getKey();
                     $data['project'] = [
-                        'summary_url' => $organizationUrl.'/projects/'.$project->getKey().'/summary',
+                        'summary_url' => $projectUrl.'/summary',
                     ];
+                    if ($scope->canEditAllocations($project)) {
+                        $data['project']['assignments_url'] = $projectUrl.'/assignments';
+                    }
                     $data['labels'] = $this->labels($scope);
                 }
             } elseif ($request->routeIs('profitability')) {
@@ -120,7 +129,9 @@ class ShareProfitabilityInertiaData
     /**
      * Every `profitability.*` string, resolved for the current locale. The key set comes from the English
      * file (the Spanish mirror has the same keys, enforced by ProfitabilityLangTest). The `money` group
-     * is dropped unless the scope has money anywhere and the `admin` group unless it is Owner/Admin.
+     * is dropped unless the scope has money anywhere, the `admin` group unless it is Owner/Admin, the
+     * `assignments` and `occupancy` groups unless it may view occupancy, and the `my_assignments` and
+     * `days_off` groups always (they travel in the `workPlanning` prop).
      *
      * @return array<string, mixed>
      */
@@ -137,6 +148,10 @@ class ShareProfitabilityInertiaData
         if (! $scope->isFull()) {
             unset($english['admin']);
         }
+        if (! $scope->canViewOccupancy()) {
+            unset($english['assignments'], $english['occupancy']);
+        }
+        unset($english['my_assignments'], $english['days_off']);
 
         return $this->resolve($english, 'profitability');
     }
