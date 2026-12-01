@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature\Profitability;
 
 use App\Enums\Role;
+use App\Models\Client;
 use App\Models\Member;
 use App\Models\Organization;
+use App\Models\Project;
 use App\Models\User;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
@@ -15,12 +17,15 @@ use App\Profitability\Http\Requests\CalendarRequest;
 use App\Profitability\Http\Requests\HolidayRequest;
 use App\Profitability\Http\Requests\PersonCalendarRequest;
 use App\Profitability\Models\CalendarHoliday;
+use App\Profitability\Models\ClientAccountManager;
 use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberHolidayCalendar;
+use App\Profitability\Models\ProjectManager;
 use App\Profitability\ProfitabilityServiceProvider;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use Tests\TestCaseWithDatabase;
 
@@ -31,11 +36,19 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(HolidayCalendar::class)]
 #[UsesClass(CalendarHoliday::class)]
 #[UsesClass(MemberHolidayCalendar::class)]
+#[UsesClass(ProjectManager::class)]
+#[UsesClass(ClientAccountManager::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
 class HolidayCalendarsTest extends TestCaseWithDatabase
 {
+    /**
+     * The callers who are not Owner or Admin: profitability assignments (project manager, account
+     * manager), plain employee, core Manager and placeholder member.
+     */
+    private const array NON_FULL_SCOPES = ['project_manager', 'account_manager', 'employee', 'core_manager', 'placeholder'];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -157,6 +170,133 @@ class HolidayCalendarsTest extends TestCaseWithDatabase
         $link->save();
 
         return $link;
+    }
+
+    /**
+     * The eight calendar routes: route name and HTTP method.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function calendarRoutes(): array
+    {
+        return [
+            'index' => ['profitability.settings.calendars', 'GET'],
+            'store' => ['profitability.settings.calendars.store', 'POST'],
+            'show' => ['profitability.settings.calendars.show', 'GET'],
+            'update' => ['profitability.settings.calendars.update', 'PUT'],
+            'destroy' => ['profitability.settings.calendars.destroy', 'DELETE'],
+            'holidays.store' => ['profitability.settings.calendars.holidays.store', 'POST'],
+            'holidays.destroy' => ['profitability.settings.calendars.holidays.destroy', 'DELETE'],
+            'people.calendar' => ['profitability.settings.people.calendar', 'PUT'],
+        ];
+    }
+
+    /**
+     * A caller of the given non-full scope, in a fresh organization.
+     *
+     * @return object{user: User, organization: Organization, member: Member, ownerMember: Member}
+     */
+    private function nonFullActor(string $scope): object
+    {
+        $role = match ($scope) {
+            'core_manager' => Role::Manager,
+            'placeholder' => Role::Placeholder,
+            default => Role::Employee,
+        };
+        $data = $this->createUserWithRole($role);
+
+        if ($scope === 'project_manager') {
+            $project = Project::factory()->forOrganization($data->organization)->billable()->create();
+            $assignment = new ProjectManager(['project_id' => $project->getKey(), 'member_id' => $data->member->getKey()]);
+            $assignment->organization_id = $data->organization->getKey();
+            $assignment->save();
+        }
+        if ($scope === 'account_manager') {
+            $client = Client::factory()->forOrganization($data->organization)->create();
+            $assignment = new ClientAccountManager(['client_id' => $client->getKey(), 'member_id' => $data->member->getKey()]);
+            $assignment->organization_id = $data->organization->getKey();
+            $assignment->save();
+        }
+
+        return $data;
+    }
+
+    /**
+     * Calls one calendar route with exactly the route parameters it takes.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    private function callRoute(
+        string $name,
+        string $method,
+        Organization $organization,
+        string $calendarId,
+        string $holidayId,
+        string $memberId,
+        array $body,
+    ): TestResponse {
+        $parameters = ['organization' => $organization->getKey()];
+        if (in_array($name, [
+            'profitability.settings.calendars.show',
+            'profitability.settings.calendars.update',
+            'profitability.settings.calendars.destroy',
+            'profitability.settings.calendars.holidays.store',
+            'profitability.settings.calendars.holidays.destroy',
+        ], true)) {
+            $parameters['calendar'] = $calendarId;
+        }
+        if ($name === 'profitability.settings.calendars.holidays.destroy') {
+            $parameters['holiday'] = $holidayId;
+        }
+        if ($name === 'profitability.settings.people.calendar') {
+            $parameters['memberId'] = $memberId;
+        }
+
+        return $this->json($method, route($name, $parameters, false), $body);
+    }
+
+    /**
+     * A body that would succeed for an Owner or Admin.
+     *
+     * @return array<string, mixed>
+     */
+    private function validBody(string $name, string $calendarId): array
+    {
+        return match ($name) {
+            'profitability.settings.calendars.store' => ['name' => 'Valencia'],
+            'profitability.settings.calendars.update' => ['name' => 'Madrid 2027'],
+            'profitability.settings.calendars.holidays.store' => ['date' => '2027-03-19', 'name' => 'San José'],
+            'profitability.settings.people.calendar' => ['calendar_id' => $calendarId],
+            default => [],
+        };
+    }
+
+    /**
+     * A body that fails validation (a 422 for an Owner or Admin).
+     *
+     * @return array<string, mixed>
+     */
+    private function invalidBody(string $name): array
+    {
+        return match ($name) {
+            'profitability.settings.calendars.store', 'profitability.settings.calendars.update' => ['name' => ''],
+            'profitability.settings.calendars.holidays.store' => ['date' => 'not-a-date', 'name' => ''],
+            'profitability.settings.people.calendar' => ['calendar_id' => 'not-a-uuid'],
+            default => [],
+        };
+    }
+
+    /**
+     * Nothing a refused call could have changed has changed.
+     */
+    private function assertUntouched(Organization $organization, HolidayCalendar $calendar, CalendarHoliday $holiday, Member $linked): void
+    {
+        $this->assertSame(1, HolidayCalendar::query()->where('organization_id', '=', $organization->getKey())->count());
+        $this->assertSame('Madrid', $calendar->fresh()?->name);
+        $this->assertSame(1, CalendarHoliday::query()->where('organization_id', '=', $organization->getKey())->count());
+        $this->assertNotNull($holiday->fresh());
+        $this->assertSame(1, MemberHolidayCalendar::query()->where('organization_id', '=', $organization->getKey())->count());
+        $this->assertSame($calendar->getKey(), MemberHolidayCalendar::query()->where('member_id', '=', $linked->getKey())->sole()->calendar_id);
     }
 
     public function test_admin_creates_a_calendar_adds_a_holiday_and_assigns_it_to_a_person(): void
@@ -522,5 +662,185 @@ class HolidayCalendarsTest extends TestCaseWithDatabase
         $unknownCalendar->assertJsonValidationErrors(['calendar_id']);
         $this->assertSame($own->getKey(), MemberHolidayCalendar::query()->where('member_id', '=', $data->member->getKey())->sole()->calendar_id);
         $this->assertSame(0, MemberHolidayCalendar::query()->where('calendar_id', '=', $foreign->getKey())->count());
+    }
+
+    public function test_owner_and_admin_reach_every_route(): void
+    {
+        foreach ([Role::Owner, Role::Admin] as $role) {
+            // Arrange
+            $data = $this->createUserWithRole($role);
+            $calendar = $this->calendar($data->organization, 'Madrid');
+            $holiday = $this->holiday($calendar, '2027-01-06', 'Reyes');
+            $this->actAs($data->user);
+            $routes = self::calendarRoutes();
+            $statuses = [];
+
+            // Act: every route once, the two deletes last
+            foreach (['index', 'store', 'show', 'update', 'holidays.store', 'people.calendar', 'holidays.destroy', 'destroy'] as $key) {
+                [$name, $method] = $routes[$key];
+                $statuses[$key] = $this->callRoute(
+                    $name,
+                    $method,
+                    $data->organization,
+                    $calendar->getKey(),
+                    $holiday->getKey(),
+                    $data->ownerMember->getKey(),
+                    $this->validBody($name, $calendar->getKey()),
+                )->getStatusCode();
+            }
+
+            // Assert
+            $this->assertSame([
+                'index' => 200,
+                'store' => 201,
+                'show' => 200,
+                'update' => 200,
+                'holidays.store' => 201,
+                'people.calendar' => 200,
+                'holidays.destroy' => 204,
+                'destroy' => 204,
+            ], $statuses, $role->value.' must reach every calendar route');
+            $this->assertNull($calendar->fresh());
+            $this->assertSame(['Valencia'], HolidayCalendar::query()->where('organization_id', '=', $data->organization->getKey())->pluck('name')->all());
+        }
+    }
+
+    #[DataProvider('calendarRoutes')]
+    public function test_other_scopes_get_404_on_every_route(string $name, string $method): void
+    {
+        foreach (self::NON_FULL_SCOPES as $scope) {
+            // Arrange
+            $data = $this->nonFullActor($scope);
+            $calendar = $this->calendar($data->organization, 'Madrid');
+            $holiday = $this->holiday($calendar, '2027-01-06', 'Reyes');
+            $this->link($data->ownerMember, $calendar);
+            $this->actAs($data->user);
+
+            // Act
+            $response = $this->callRoute(
+                $name,
+                $method,
+                $data->organization,
+                $calendar->getKey(),
+                $holiday->getKey(),
+                $data->ownerMember->getKey(),
+                $this->validBody($name, $calendar->getKey()),
+            );
+
+            // Assert
+            $response->assertNotFound();
+            $this->assertUntouched($data->organization, $calendar, $holiday, $data->ownerMember);
+        }
+    }
+
+    public function test_other_scopes_get_404_even_with_an_invalid_body(): void
+    {
+        $writes = array_filter(
+            self::calendarRoutes(),
+            fn (array $route): bool => $this->invalidBody($route[0]) !== [],
+        );
+        $this->assertCount(4, $writes);
+
+        // An Admin gets a 422 for each of these bodies, so a 404 below is the scope check, not luck
+        $admin = $this->createUserWithRole(Role::Admin);
+        $adminCalendar = $this->calendar($admin->organization, 'Madrid');
+        $adminHoliday = $this->holiday($adminCalendar, '2027-01-06', 'Reyes');
+        $this->actAs($admin->user);
+        foreach ($writes as [$name, $method]) {
+            $this->callRoute($name, $method, $admin->organization, $adminCalendar->getKey(), $adminHoliday->getKey(), $admin->member->getKey(), $this->invalidBody($name))
+                ->assertUnprocessable();
+        }
+
+        foreach (self::NON_FULL_SCOPES as $scope) {
+            // Arrange
+            $data = $this->nonFullActor($scope);
+            $calendar = $this->calendar($data->organization, 'Madrid');
+            $holiday = $this->holiday($calendar, '2027-01-06', 'Reyes');
+            $this->link($data->ownerMember, $calendar);
+            $this->actAs($data->user);
+
+            foreach ($writes as [$name, $method]) {
+                // Act
+                $response = $this->callRoute(
+                    $name,
+                    $method,
+                    $data->organization,
+                    $calendar->getKey(),
+                    $holiday->getKey(),
+                    $data->ownerMember->getKey(),
+                    $this->invalidBody($name),
+                );
+
+                // Assert: no 422 oracle
+                $response->assertNotFound();
+                $this->assertArrayNotHasKey('errors', (array) $response->json());
+            }
+            $this->assertUntouched($data->organization, $calendar, $holiday, $data->ownerMember);
+        }
+    }
+
+    public function test_calendar_holiday_and_member_of_another_organization_get_404(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $calendar = $this->calendar($data->organization, 'Madrid');
+        $holiday = $this->holiday($calendar, '2027-01-06', 'Reyes');
+        $otherCalendar = $this->calendar($data->organization, 'Barcelona');
+        $otherCalendarHoliday = $this->holiday($otherCalendar, '2027-09-24', 'La Mercè');
+        $other = $this->createUserWithRole(Role::Owner);
+        $foreignCalendar = $this->calendar($other->organization, 'Madrid');
+        $foreignHoliday = $this->holiday($foreignCalendar, '2027-01-06', 'Reyes');
+        $unknown = '00000000-0000-4000-8000-000000000000';
+        $this->actAs($data->user);
+
+        // Act
+        $responses = [
+            'show foreign calendar' => $this->getCalendar($data->organization, $foreignCalendar->getKey()),
+            'show unknown calendar' => $this->getCalendar($data->organization, $unknown),
+            'rename foreign calendar' => $this->putCalendar($data->organization, $foreignCalendar->getKey(), ['name' => 'Valencia']),
+            'delete foreign calendar' => $this->deleteCalendar($data->organization, $foreignCalendar->getKey()),
+            'add holiday to foreign calendar' => $this->postHoliday($data->organization, $foreignCalendar->getKey(), ['date' => '2027-03-19', 'name' => 'San José']),
+            'delete foreign holiday under its calendar' => $this->deleteHoliday($data->organization, $foreignCalendar->getKey(), $foreignHoliday->getKey()),
+            'delete foreign holiday under own calendar' => $this->deleteHoliday($data->organization, $calendar->getKey(), $foreignHoliday->getKey()),
+            'delete holiday of another calendar' => $this->deleteHoliday($data->organization, $calendar->getKey(), $otherCalendarHoliday->getKey()),
+            'delete unknown holiday' => $this->deleteHoliday($data->organization, $calendar->getKey(), $unknown),
+            'assign foreign member' => $this->putPersonCalendar($data->organization, $other->member->getKey(), ['calendar_id' => $calendar->getKey()]),
+            'assign unknown member' => $this->putPersonCalendar($data->organization, $unknown, ['calendar_id' => $calendar->getKey()]),
+            'list of another organization' => $this->getCalendars($other->organization),
+            'create in another organization' => $this->postCalendar($other->organization, ['name' => 'Valencia']),
+        ];
+
+        // Assert
+        foreach ($responses as $response) {
+            $response->assertNotFound();
+        }
+        $this->assertSame('Madrid', $foreignCalendar->fresh()?->name);
+        $this->assertNotNull($foreignHoliday->fresh());
+        $this->assertNotNull($otherCalendarHoliday->fresh());
+        $this->assertNotNull($holiday->fresh());
+        $this->assertSame(1, CalendarHoliday::query()->where('calendar_id', '=', $foreignCalendar->getKey())->count());
+        $this->assertSame(1, HolidayCalendar::query()->where('organization_id', '=', $other->organization->getKey())->count());
+        $this->assertSame(0, MemberHolidayCalendar::query()->count());
+    }
+
+    public function test_guest_is_redirected_or_unauthorized(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $calendar = $this->calendar($data->organization, 'Madrid');
+
+        // Act
+        $jsonList = $this->getCalendars($data->organization);
+        $jsonStore = $this->postCalendar($data->organization, ['name' => 'Valencia']);
+        $jsonDelete = $this->deleteCalendar($data->organization, $calendar->getKey());
+        $page = $this->get(route('profitability.settings.calendars', ['organization' => $data->organization->getKey()], false));
+
+        // Assert
+        $jsonList->assertUnauthorized();
+        $jsonStore->assertUnauthorized();
+        $jsonDelete->assertUnauthorized();
+        $page->assertRedirect(route('login', [], false));
+        $this->assertNotNull($calendar->fresh());
+        $this->assertSame(1, HolidayCalendar::query()->count());
     }
 }
