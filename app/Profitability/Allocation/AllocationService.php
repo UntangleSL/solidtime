@@ -31,6 +31,11 @@ use Illuminate\Validation\ValidationException;
  * week, and a placeholder, count as 0 available (D-12). Every failing cell is collected and one
  * ValidationException rolls the whole save back. planned_seconds 0 deletes the row (sparse table).
  *
+ * History is read-only (D-14): a changed cell in a month before the current month (decided in the module's
+ * timezone, Europe/Madrid) is rejected on `cells.{i}.month`; an unchanged past cell is a no-op. Removing a
+ * person clears their rows on this project from the current month on (any month, also outside the card's
+ * window, placeholders included) and keeps past months.
+ *
  * Writes only project_allocations; organization_id always comes from the route organization.
  */
 class AllocationService
@@ -62,7 +67,9 @@ class AllocationService
             return;
         }
 
-        DB::transaction(function () use ($organization, $project, $cells, $memberIds): void {
+        $currentMonth = $today->startOfMonth()->format('Y-m-d');
+
+        DB::transaction(function () use ($organization, $project, $cells, $removedMemberIds, $memberIds, $currentMonth): void {
             // D-16: every lock first, ascending, before anything about these people is read
             foreach ($memberIds as $memberId) {
                 DB::select('select pg_advisory_xact_lock(hashtext(?))', ['allocation:'.$memberId]);
@@ -120,6 +127,11 @@ class AllocationService
                 if ($cell['planned_seconds'] === $existingSeconds) {
                     continue;
                 }
+                if ($cell['month'] < $currentMonth) {
+                    $errors['cells.'.$index.'.month'] = [self::label('profitability.assignments.past_note')];
+
+                    continue;
+                }
 
                 $availableSeconds = $member->role === Role::Placeholder->value
                     ? 0
@@ -145,6 +157,15 @@ class AllocationService
 
             foreach ($writes as $write) {
                 $this->write($organization, $project, $write);
+            }
+
+            if ($removedMemberIds !== []) {
+                ProjectAllocation::query()
+                    ->where('organization_id', '=', $organization->getKey())
+                    ->where('project_id', '=', $project->getKey())
+                    ->whereIn('member_id', $removedMemberIds)
+                    ->where('month', '>=', $currentMonth)
+                    ->delete();
             }
         });
     }
