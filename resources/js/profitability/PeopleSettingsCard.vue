@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { CircleAlert, Pencil, TriangleAlert, Users } from '@lucide/vue';
+import { computed, nextTick, ref } from 'vue';
+import { CalendarOff, CircleAlert, Pencil, TriangleAlert, Users } from '@lucide/vue';
 import Card from '@/Components/Common/Card.vue';
 import { Badge, Button, CardTitle } from '@/packages/ui/src';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
@@ -21,6 +21,7 @@ import {
 import { capitalizeFirstLetter } from '@/utils/format';
 import { useNotificationsStore } from '@/utils/notification';
 import { useAssignPersonCalendar, useCalendarsQuery, type CalendarRow } from './calendarsApi';
+import DaysOffDialog from './DaysOffDialog.vue';
 import PersonSettingsDialog from './PersonSettingsDialog.vue';
 import { readQueryParam, replaceQueryParam, t, useProfitabilityProps } from './labels';
 import { usePeopleSettingsQuery, useSettingsFormat, type SettingsPerson } from './settingsApi';
@@ -52,6 +53,23 @@ function edit(person: SettingsPerson) {
 function closeDialog() {
     selectedId.value = null;
     replaceQueryParam('member', null);
+}
+
+// Days off and overrides of one person (D-06, D-07): the days off dialog in admin mode. Closing it
+// returns the focus to the row's button.
+const daysOffPerson = ref<SettingsPerson | null>(null);
+let daysOffTrigger: HTMLElement | null = null;
+
+function openDaysOff(person: SettingsPerson, event: MouseEvent) {
+    daysOffTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    daysOffPerson.value = person;
+}
+
+function closeDaysOff() {
+    daysOffPerson.value = null;
+    const trigger = daysOffTrigger;
+    daysOffTrigger = null;
+    void nextTick(() => trigger?.focus());
 }
 
 // Holiday calendar per person (UI-D20, D-05, D-13): an inline select that saves on change. "No
@@ -164,7 +182,7 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                             <th :class="HEAD">
                                 {{ label('admin.calendars.person_column') }}
                             </th>
-                            <th class="w-14"></th>
+                            <th class="w-24"></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -309,17 +327,43 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                                 </Tooltip>
                             </td>
                             <td :class="[CELL, 'text-right']">
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    class="size-8"
-                                    :aria-label="
-                                        label('admin.settings.edit_aria', { name: person.name })
-                                    "
-                                    data-testid="profitability-settings-edit-person"
-                                    @click="edit(person)">
-                                    <Pencil class="size-4" aria-hidden="true" />
-                                </Button>
+                                <div class="flex items-center justify-end gap-1">
+                                    <Tooltip>
+                                        <TooltipTrigger as-child>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                class="size-8"
+                                                :aria-label="
+                                                    label('admin.days_off.open_aria', {
+                                                        name: person.name,
+                                                    })
+                                                "
+                                                data-testid="profitability-settings-days-off"
+                                                @click="openDaysOff(person, $event)">
+                                                <CalendarOff class="size-4" aria-hidden="true" />
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                            {{
+                                                label('admin.days_off.open_aria', {
+                                                    name: person.name,
+                                                })
+                                            }}
+                                        </TooltipContent>
+                                    </Tooltip>
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        class="size-8"
+                                        :aria-label="
+                                            label('admin.settings.edit_aria', { name: person.name })
+                                        "
+                                        data-testid="profitability-settings-edit-person"
+                                        @click="edit(person)">
+                                        <Pencil class="size-4" aria-hidden="true" />
+                                    </Button>
+                                </div>
                             </td>
                         </tr>
                     </tbody>
@@ -327,5 +371,11 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
             </TooltipProvider>
         </div>
         <PersonSettingsDialog :show="selected !== null" :person="selected" @close="closeDialog" />
+        <DaysOffDialog
+            :show="daysOffPerson !== null"
+            mode="admin"
+            :member-id="daysOffPerson?.member_id ?? null"
+            :member-name="daysOffPerson?.name ?? null"
+            @close="closeDaysOff" />
     </Card>
 </template>

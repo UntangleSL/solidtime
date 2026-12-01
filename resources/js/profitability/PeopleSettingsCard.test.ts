@@ -47,6 +47,10 @@ const labels = {
             person_select_aria: 'Holiday calendar for :name',
             toasts: { person_updated: 'Holiday calendar updated.' },
         },
+        days_off: {
+            overrides_legend: 'Overrides',
+            open_aria: 'Days off and overrides for :name',
+        },
         settings: {
             people_title: 'People',
             people_columns: {
@@ -125,6 +129,15 @@ function serveCalendars(
     calendarsPayload = { data: rows, meta: { member_calendars: links } };
 }
 
+const daysOffPayload = {
+    data: {
+        calendar: { id: 'cal-bcn', name: 'Barcelona 2027' },
+        days_off: [],
+        holidays: [],
+    },
+    meta: { year: 2027, today: '2027-02-12', current_month: '2027-02-01' },
+};
+
 let wrapper: VueWrapper | null = null;
 
 async function mountCard() {
@@ -175,9 +188,21 @@ beforeEach(() => {
         organization_url: ORG_URL,
         labels,
     };
+    pageProps.workPlanning = {
+        enabled: true,
+        labels: {
+            days_off: {
+                title_self: 'My days off',
+                title_admin: ':name: days off and overrides',
+                close: 'Close days off',
+            },
+        },
+    };
     serveCalendars();
     axiosGet.mockImplementation(async (url: string) => {
         if (url === `${ORG_URL}/settings/calendars`) return { data: calendarsPayload };
+        if (url.includes('/overrides')) return { data: { data: [], meta: { year: 2027 } } };
+        if (url.includes('/days-off')) return { data: daysOffPayload };
         return { data: { data: people } };
     });
 });
@@ -360,6 +385,64 @@ describe('PeopleSettingsCard', () => {
                 'Create a holiday calendar first.'
             )
         );
+    });
+
+    it('opens the days off dialog in admin mode for the clicked person', async () => {
+        await mountCard();
+        const button = row('m-2').querySelector<HTMLElement>(
+            '[data-testid="profitability-settings-days-off"]'
+        );
+        expect(button?.getAttribute('aria-label')).toBe('Days off and overrides for Bruno');
+        expect(document.body.querySelector('[data-testid="profitability-days-off-dialog"]')).toBe(
+            null
+        );
+        button?.click();
+        await flushPromises();
+
+        const dialog = document.body.querySelector('[role="dialog"]');
+        expect(dialog?.querySelector('[data-testid="profitability-days-off-dialog"]')).not.toBe(
+            null
+        );
+        expect(dialog?.textContent).toContain('Bruno: days off and overrides');
+        // Admin mode: the person's own URLs and the Overrides section, never the self endpoint.
+        const urls = axiosGet.mock.calls.map(([url]) => String(url));
+        expect(urls.some((url) => url.startsWith(`${ORG_URL}/settings/people/m-2/days-off`))).toBe(
+            true
+        );
+        expect(urls.some((url) => url.startsWith(`${ORG_URL}/settings/people/m-2/overrides`))).toBe(
+            true
+        );
+        expect(dialog?.querySelector('[data-testid="profitability-days-off-overrides"]')).not.toBe(
+            null
+        );
+        // The person settings dialog stays closed.
+        expect(document.body.querySelector('[data-testid="profitability-person-dialog"]')).toBe(
+            null
+        );
+    });
+
+    it('closes the days off dialog and returns the focus to the row button', async () => {
+        await mountCard();
+        const button = row('m-1').querySelector<HTMLElement>(
+            '[data-testid="profitability-settings-days-off"]'
+        );
+        button?.click();
+        await flushPromises();
+        document.body
+            .querySelector<HTMLElement>('[data-testid="profitability-days-off-close"]')
+            ?.click();
+        await flushPromises();
+        await vi.waitFor(() =>
+            expect(
+                document.body.querySelector('[data-testid="profitability-days-off-dialog"]')
+            ).toBe(null)
+        );
+        await vi.waitFor(() =>
+            expect(document.activeElement?.getAttribute('data-testid')).toBe(
+                'profitability-settings-days-off'
+            )
+        );
+        expect(document.activeElement?.closest('tr')?.dataset.memberId).toBe('m-1');
     });
 
     it('shows the load error with a retry', async () => {
