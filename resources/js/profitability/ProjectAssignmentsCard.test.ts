@@ -5,6 +5,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
 import ProjectAssignmentsCard from './ProjectAssignmentsCard.vue';
 import { NumberField } from '@/packages/ui/src/number-field';
+import { Combobox } from '@/packages/ui/src/combobox';
 
 const { pageProps, addNotification } = vi.hoisted(() => ({
     pageProps: {} as Record<string, unknown>,
@@ -674,5 +675,193 @@ describe('ProjectAssignmentsCard', () => {
         expect(text(cellOf('m-ana', '2027-04-01'))).toBe('—');
         expect(document.activeElement).toBe(query('profitability-assignments-edit'));
         expect(axiosPut).not.toHaveBeenCalled();
+    });
+
+    it('adds a member from the picker, never a placeholder, and focuses the new row', async () => {
+        const response = payload();
+        // Even if a placeholder slipped into the candidates, the picker leaves it out
+        response.data.data.candidates.push({
+            member_id: 'm-old',
+            name: 'Old Placeholder',
+            months: availability(response.data.meta.months, 120 * H),
+        });
+        await openEditor(response);
+        expect(text(query('profitability-assignments-remove-helper'))).toBe(
+            'Removing a person clears their hours from this month on. Past months stay.'
+        );
+        const picker = wrapper!.findComponent(Combobox);
+        picker.vm.$emit('update:open', true);
+        await settle();
+        expect(all('profitability-assignments-person-option').map(text)).toEqual(['Ben Ortiz']);
+
+        picker.vm.$emit('update:modelValue', 'm-ben');
+        await settle();
+        const rows = all('profitability-assignments-row');
+        expect(rows.map((row) => row.getAttribute('data-member-id'))).toEqual([
+            'm-ana',
+            'm-old',
+            'm-ben',
+        ]);
+        expect(document.activeElement?.getAttribute('aria-label')).toBe(
+            'Ben Ortiz, Mar 2027, assigned hours'
+        );
+        // Ben has 120 h available and 100 h on other projects
+        expect(
+            text(
+                cellOf('m-ben', '2027-03-01')?.querySelector(
+                    '[data-testid="profitability-assignments-free"]'
+                )
+            )
+        ).toBe('20 h free');
+
+        picker.vm.$emit('update:open', true);
+        await settle();
+        expect(all('profitability-assignments-person-option')).toHaveLength(0);
+        expect(text(query('profitability-assignments-picker-empty'))).toBe(
+            'Everyone is already assigned.'
+        );
+    });
+
+    it('saves a new person with their typed hours', async () => {
+        await openEditor();
+        axiosPut.mockResolvedValue({ status: 204 });
+        wrapper!.findComponent(Combobox).vm.$emit('update:modelValue', 'm-ben');
+        await settle();
+        await type('Ben Ortiz', 'Apr 2027', 30);
+        expect(text(query('profitability-assignments-cell-error'))).toBe(
+            'Ben Ortiz has only 20 h free in Apr 2027. Assign 20 h or less.'
+        );
+        await type('Ben Ortiz', 'Apr 2027', 20);
+        saveButton().click();
+        await settle();
+        expect(axiosPut).toHaveBeenCalledWith(ASSIGNMENTS_URL, {
+            cells: [{ member_id: 'm-ben', month: '2027-04-01', planned_seconds: 20 * H }],
+            removed_member_ids: [],
+        });
+    });
+
+    it('removes a person: clears this month on, keeps past months and sends the id', async () => {
+        await openEditor();
+        axiosPut.mockResolvedValue({ status: 204 });
+        const remove = all('profitability-assignments-remove');
+        expect(remove.map((button) => button.getAttribute('aria-label'))).toEqual([
+            'Remove Ana Ruiz from this project',
+            'Remove Old Placeholder from this project',
+        ]);
+        remove[0]?.click();
+        await settle();
+
+        expect(text(cellOf('m-ana', '2027-02-01'))).toBe('40 h');
+        expect(text(cellOf('m-ana', '2027-03-01'))).toBe('—');
+        expect(field('Ana Ruiz', 'Mar 2027')).toBeUndefined();
+        expect(cellsOf('profitability-assignments-assigned')[1]).toBe('0 h');
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 1');
+
+        saveButton().click();
+        await settle();
+        expect(axiosPut).toHaveBeenCalledWith(ASSIGNMENTS_URL, {
+            cells: [],
+            removed_member_ids: ['m-ana'],
+        });
+    });
+
+    it('lets a placeholder row be removed but never edited', async () => {
+        await openEditor();
+        expect(cellOf('m-old', '2027-03-01')?.querySelector('input')).toBeNull();
+        all('profitability-assignments-remove')[1]?.click();
+        await settle();
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 1');
+    });
+
+    it('restores removed and added people on Discard', async () => {
+        await openEditor();
+        wrapper!.findComponent(Combobox).vm.$emit('update:modelValue', 'm-ben');
+        await settle();
+        all('profitability-assignments-remove')[0]?.click();
+        await settle();
+        query('profitability-assignments-discard')?.click();
+        await settle();
+        expect(
+            all('profitability-assignments-row').map((row) => row.getAttribute('data-member-id'))
+        ).toEqual(['m-ana', 'm-old']);
+        expect(text(cellOf('m-ana', '2027-03-01'))).toBe('80 h');
+    });
+
+    it('drops a person added in this edit without sending a removal', async () => {
+        await openEditor();
+        wrapper!.findComponent(Combobox).vm.$emit('update:modelValue', 'm-ben');
+        await settle();
+        await type('Ben Ortiz', 'Apr 2027', 5);
+        all('profitability-assignments-remove')[2]?.click();
+        await settle();
+        expect(cellOf('m-ben', '2027-04-01')).toBeNull();
+        expect(text(query('profitability-assignments-status'))).toBe('Unsaved changes: 0');
+    });
+
+    it('opens the editor with the picker from the empty state', async () => {
+        share();
+        axiosGet.mockResolvedValue(payload({ people: [] }));
+        mountCard();
+        await vi.waitFor(() =>
+            expect(query('profitability-assignments-assign-people')).not.toBeNull()
+        );
+        query('profitability-assignments-assign-people')?.click();
+        await settle();
+        expect(query('profitability-assignments-empty')).toBeNull();
+        expect(query('profitability-assignments-footer')).not.toBeNull();
+        expect(wrapper!.findComponent(Combobox).props('open')).toBe(true);
+        expect(all('profitability-assignments-person-option').map(text)).toEqual([
+            'Ana Ruiz',
+            'Ben Ortiz',
+        ]);
+    });
+
+    it('moves to the same month in the next row on Enter and selects on focus', async () => {
+        await openEditor();
+        wrapper!.findComponent(Combobox).vm.$emit('update:modelValue', 'm-ben');
+        await settle();
+        const ana = all('profitability-assignments-cell').find(
+            (input) => input.getAttribute('aria-label') === 'Ana Ruiz, Apr 2027, assigned hours'
+        ) as HTMLInputElement;
+        const ben = all('profitability-assignments-cell').find(
+            (input) => input.getAttribute('aria-label') === 'Ben Ortiz, Apr 2027, assigned hours'
+        ) as HTMLInputElement;
+        const select = vi.spyOn(ben, 'select');
+
+        ana.focus();
+        ana.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await settle();
+        expect(document.activeElement).toBe(ben);
+        expect(select).toHaveBeenCalled();
+
+        // The last row has nowhere to go
+        ben.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await settle();
+        expect(document.activeElement).toBe(ben);
+    });
+
+    it('keeps the previous rows with a small spinner while the next window loads', async () => {
+        share();
+        let release: (value: unknown) => void = () => {};
+        axiosGet.mockImplementation((_url, config) => {
+            const from = (config as { params?: { from?: string } } | undefined)?.params?.from;
+            if (from === '2027-08') return new Promise((resolve) => (release = resolve));
+            return Promise.resolve(payload());
+        });
+        mountCard();
+        await vi.waitFor(() => expect(query('profitability-assignments-table')).not.toBeNull());
+        expect(query('profitability-assignments-refetching')).toBeNull();
+
+        query('profitability-assignments-next')?.click();
+        await settle();
+        expect(query('profitability-assignments-refetching')).not.toBeNull();
+        expect(all('profitability-assignments-row')).toHaveLength(2);
+        expect(text(query('profitability-assignments-window'))).toBe('Feb – Jul 2027');
+
+        release(payload({}, '2027-08'));
+        await vi.waitFor(() =>
+            expect(text(query('profitability-assignments-window'))).toBe('Aug 2027 – Jan 2028')
+        );
+        expect(query('profitability-assignments-refetching')).toBeNull();
     });
 });

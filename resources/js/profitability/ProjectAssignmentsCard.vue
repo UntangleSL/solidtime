@@ -7,7 +7,9 @@ import {
     Info,
     OctagonAlert,
     Pencil,
+    Trash2,
     TriangleAlert,
+    UserPlus,
     Users,
 } from '@lucide/vue';
 import MainContainer from '@/packages/ui/src/MainContainer.vue';
@@ -17,6 +19,15 @@ import Button from '@/packages/ui/src/Buttons/Button.vue';
 import PrimaryButton from '@/packages/ui/src/Buttons/PrimaryButton.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
 import { Badge } from '@/packages/ui/src';
+import {
+    Combobox,
+    ComboboxAnchor,
+    ComboboxInput,
+    ComboboxItem,
+    ComboboxList,
+    ComboboxTrigger,
+    ComboboxViewport,
+} from '@/packages/ui/src/combobox';
 import { FieldError } from '@/packages/ui/src/field';
 import { NumberField, NumberFieldContent, NumberFieldInput } from '@/packages/ui/src/number-field';
 import {
@@ -44,6 +55,7 @@ import {
     isNotFound,
     useProjectAssignmentsQuery,
     useSaveAssignments,
+    type AssignmentCandidate,
     type CandidateMonth,
 } from './assignmentsApi';
 import {
@@ -147,6 +159,12 @@ const editing = ref(false);
 const edits = ref<Record<string, CellEdit>>({});
 const serverErrors = ref<Record<string, string>>({});
 const generalError = ref<string | null>(null);
+// People added from the picker in this edit (D-01: members only) and people marked for removal
+// (D-14: clears their hours from the current month on; past months stay).
+const added = ref<{ member_id: string; name: string }[]>([]);
+const removed = ref<string[]>([]);
+const pickerOpen = ref(false);
+const search = ref('');
 
 // Availability per person and month as last loaded, kept across window moves so a typed cell in a
 // month that is no longer visible still counts for the Save gate.
@@ -180,14 +198,23 @@ interface GridRow {
     loaded: Record<string, number>;
 }
 
-const rows = computed<GridRow[]>(() =>
-    (payload.value?.data.people ?? []).map((person) => ({
+const rows = computed<GridRow[]>(() => {
+    const people: GridRow[] = (payload.value?.data.people ?? []).map((person) => ({
         member_id: person.member_id,
         name: person.name,
         is_placeholder: person.is_placeholder,
         loaded: person.months,
-    }))
-);
+    }));
+    const known = new Set(people.map((person) => person.member_id));
+    const extra = added.value
+        .filter((person) => !known.has(person.member_id))
+        .map((person) => ({ ...person, is_placeholder: false, loaded: {} }));
+    return [...people, ...extra];
+});
+
+function isRemoved(row: GridRow): boolean {
+    return removed.value.includes(row.member_id);
+}
 
 const isEmpty = computed(() => rows.value.length === 0 && !editing.value);
 
@@ -195,14 +222,15 @@ function loadedSeconds(row: GridRow, month: string): number {
     return row.loaded[month] ?? 0;
 }
 
-/** What the grid shows: the typed value when there is one, else the loaded value. */
+/** What the grid shows: cleared for a removed person from this month on, else typed, else loaded. */
 function displaySeconds(row: GridRow, month: string): number {
+    if (isRemoved(row) && !isPast(month)) return 0;
     const edit = edits.value[cellKey(row.member_id, month)];
     return edit ? edit.value : loadedSeconds(row, month);
 }
 
 function isEditable(row: GridRow, month: string): boolean {
-    return editing.value && !row.is_placeholder && !isPast(month);
+    return editing.value && !row.is_placeholder && !isRemoved(row) && !isPast(month);
 }
 
 function shownMonths(row: GridRow): Record<string, number> {
@@ -266,6 +294,7 @@ function freeCaption(row: GridRow, month: string): { over: boolean; text: string
 const clientErrors = computed<Record<string, string>>(() => {
     const errors: Record<string, string> = {};
     for (const [key, edit] of Object.entries(edits.value)) {
+        if (removed.value.includes(edit.member_id)) continue;
         const info = availabilityOf(edit.member_id, edit.month);
         const problem = cellError({
             existing: edit.original,
@@ -292,8 +321,8 @@ function errorOf(row: GridRow, month: string): string | null {
     return serverErrors.value[key] ?? clientErrors.value[key] ?? null;
 }
 
-const changed = computed(() => changedCells(edits.value));
-const unsaved = computed(() => unsavedCount(changed.value, []));
+const changed = computed(() => changedCells(edits.value, removed.value));
+const unsaved = computed(() => unsavedCount(changed.value, removed.value));
 const hasCellErrors = computed(
     () => Object.keys(clientErrors.value).length > 0 || Object.keys(serverErrors.value).length > 0
 );
@@ -319,11 +348,74 @@ function resetEdits() {
     edits.value = {};
     serverErrors.value = {};
     generalError.value = null;
+    added.value = [];
+    removed.value = [];
+    pickerOpen.value = false;
 }
 
-function startEditing() {
+function startEditing(openPicker = false) {
     resetEdits();
     editing.value = true;
+    pickerOpen.value = openPicker;
+}
+
+// ---- Add and remove people ---------------------------------------------------------------------
+
+function setPickerOpen(value: boolean) {
+    if (value) search.value = '';
+    pickerOpen.value = value;
+}
+
+function emptySearch() {
+    return '';
+}
+
+// Members not yet in the grid; placeholders are never offered (D-01), even if one were listed.
+const pickerOptions = computed<AssignmentCandidate[]>(() => {
+    const inGrid = new Set(rows.value.map((row) => row.member_id));
+    const query = search.value.trim().toLowerCase();
+    return (payload.value?.data.candidates ?? []).filter(
+        (candidate) =>
+            !inGrid.has(candidate.member_id) &&
+            (query === '' || candidate.name.toLowerCase().includes(query))
+    );
+});
+
+const grid = ref<HTMLElement | null>(null);
+
+function rowInputs(memberId: string): HTMLInputElement[] {
+    return Array.from(
+        grid.value?.querySelectorAll<HTMLInputElement>('input[data-assign-input]') ?? []
+    ).filter(
+        (input) => input.closest('[data-member-id]')?.getAttribute('data-member-id') === memberId
+    );
+}
+
+function addPerson(value: unknown) {
+    if (typeof value !== 'string') return;
+    const candidate = pickerOptions.value.find((option) => option.member_id === value);
+    pickerOpen.value = false;
+    if (!candidate) return;
+    added.value = [...added.value, { member_id: candidate.member_id, name: candidate.name }];
+    void nextTick(() => rowInputs(candidate.member_id)[0]?.focus());
+}
+
+function dropEditsOf(memberId: string) {
+    const keep = (key: string) => !key.startsWith(`${memberId}|`);
+    edits.value = Object.fromEntries(Object.entries(edits.value).filter(([key]) => keep(key)));
+    serverErrors.value = Object.fromEntries(
+        Object.entries(serverErrors.value).filter(([key]) => keep(key))
+    );
+}
+
+// A pending edit, not a delete: no confirmation, Discard restores (UI-SPEC "Remove person").
+function removePerson(row: GridRow) {
+    if (added.value.some((person) => person.member_id === row.member_id)) {
+        added.value = added.value.filter((person) => person.member_id !== row.member_id);
+        dropEditsOf(row.member_id);
+        return;
+    }
+    if (!isRemoved(row)) removed.value = [...removed.value, row.member_id];
 }
 
 function discard() {
@@ -338,7 +430,7 @@ async function save() {
     const cells = changed.value;
     generalError.value = null;
     try {
-        await mutateAsync({ url, body: { cells, removed_member_ids: [] } });
+        await mutateAsync({ url, body: { cells, removed_member_ids: [...removed.value] } });
     } catch (failure) {
         const errors = cellErrorsFrom422(failure, cells);
         if (errors === null) {
@@ -360,6 +452,20 @@ async function save() {
 function selectAll(event: FocusEvent) {
     const target = event.target;
     if (target instanceof HTMLInputElement) target.select();
+}
+
+// Enter moves to the same month in the next row that has an input (spreadsheet behaviour).
+function focusBelow(month: string, event: KeyboardEvent) {
+    const inputs = Array.from(
+        grid.value?.querySelectorAll<HTMLInputElement>(
+            `input[data-assign-input][data-assign-month="${month}"]`
+        ) ?? []
+    );
+    const index = inputs.findIndex((input) => input === event.target);
+    const next = index >= 0 ? inputs[index + 1] : undefined;
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
 }
 
 // ---- Foot rows --------------------------------------------------------------------------------
@@ -491,7 +597,7 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                         ref="editButton"
                         :icon="Pencil"
                         data-testid="profitability-assignments-edit"
-                        @click="startEditing">
+                        @click="startEditing()">
                         {{ label('assignments.edit') }}
                     </SecondaryButton>
                 </div>
@@ -534,12 +640,12 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                     type="button"
                     class="mt-4"
                     data-testid="profitability-assignments-assign-people"
-                    @click="startEditing">
+                    @click="startEditing(true)">
                     {{ label('assignments.assign_people') }}
                 </PrimaryButton>
             </div>
             <div v-else class="p-4 sm:p-6 space-y-4">
-                <div class="overflow-x-auto">
+                <div ref="grid" class="overflow-x-auto">
                     <div
                         role="table"
                         :aria-label="label('assignments.title')"
@@ -589,7 +695,12 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                     'sticky left-0 z-10 bg-card-background flex items-center gap-2',
                                 ]">
                                 <span
-                                    class="truncate text-base text-text-primary"
+                                    class="truncate text-base"
+                                    :class="
+                                        isRemoved(row)
+                                            ? 'text-text-secondary line-through'
+                                            : 'text-text-primary'
+                                    "
                                     :title="row.name">
                                     {{ row.name }}
                                 </span>
@@ -599,6 +710,37 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                     data-testid="profitability-assignments-former">
                                     {{ label('common.former_member') }}
                                 </Badge>
+                                <TooltipProvider
+                                    v-if="editing && !isRemoved(row)"
+                                    :delay-duration="300">
+                                    <Tooltip>
+                                        <TooltipTrigger as-child>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                class="ml-auto h-8 w-8 shrink-0"
+                                                :aria-label="
+                                                    label('assignments.remove_aria', {
+                                                        name: row.name,
+                                                    })
+                                                "
+                                                data-testid="profitability-assignments-remove"
+                                                @click="removePerson(row)">
+                                                <Trash2 aria-hidden="true" />
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                            <p>
+                                                {{
+                                                    label('assignments.remove_aria', {
+                                                        name: row.name,
+                                                    })
+                                                }}
+                                            </p>
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </TooltipProvider>
                             </div>
                             <div
                                 v-for="month in months"
@@ -628,7 +770,10 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                                                     errorOf(row, month) ? 'true' : undefined
                                                 "
                                                 data-testid="profitability-assignments-cell"
-                                                @focus="selectAll" />
+                                                data-assign-input
+                                                :data-assign-month="month"
+                                                @focus="selectAll"
+                                                @keydown.enter="focusBelow(month, $event)" />
                                         </NumberFieldContent>
                                     </NumberField>
                                     <span
@@ -666,6 +811,64 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                             </div>
                             <div role="cell" :class="[NUMBER_CELL, 'font-semibold']">
                                 {{ hours(personTotal(row)) }}
+                            </div>
+                        </div>
+
+                        <div v-if="editing" role="row" class="contents">
+                            <div
+                                role="cell"
+                                :class="[CELL, 'col-span-full space-y-2']"
+                                data-testid="profitability-assignments-picker">
+                                <Combobox
+                                    :model-value="null"
+                                    :open="pickerOpen"
+                                    :ignore-filter="true"
+                                    data-testid="profitability-assignments-add-person"
+                                    @update:open="setPickerOpen"
+                                    @update:model-value="addPerson">
+                                    <ComboboxAnchor class="w-auto">
+                                        <ComboboxTrigger as-child>
+                                            <Button
+                                                type="button"
+                                                variant="input"
+                                                class="gap-2 font-normal">
+                                                <UserPlus aria-hidden="true" />
+                                                {{ label('assignments.add_person') }}
+                                            </Button>
+                                        </ComboboxTrigger>
+                                    </ComboboxAnchor>
+                                    <ComboboxList>
+                                        <ComboboxInput
+                                            v-model="search"
+                                            :display-value="emptySearch"
+                                            auto-focus
+                                            :aria-label="label('assignments.search_people')"
+                                            :placeholder="label('assignments.search_people')" />
+                                        <ComboboxViewport class="p-1 max-h-72">
+                                            <ComboboxItem
+                                                v-for="candidate in pickerOptions"
+                                                :key="candidate.member_id"
+                                                :value="candidate.member_id"
+                                                :text-value="candidate.name"
+                                                data-testid="profitability-assignments-person-option">
+                                                <span class="min-w-0 truncate">{{
+                                                    candidate.name
+                                                }}</span>
+                                            </ComboboxItem>
+                                            <p
+                                                v-if="pickerOptions.length === 0"
+                                                class="px-2 py-1.5 text-sm text-text-secondary"
+                                                data-testid="profitability-assignments-picker-empty">
+                                                {{ label('assignments.picker_empty') }}
+                                            </p>
+                                        </ComboboxViewport>
+                                    </ComboboxList>
+                                </Combobox>
+                                <p
+                                    class="text-xs text-text-secondary"
+                                    data-testid="profitability-assignments-remove-helper">
+                                    {{ label('assignments.remove_helper') }}
+                                </p>
                             </div>
                         </div>
 
