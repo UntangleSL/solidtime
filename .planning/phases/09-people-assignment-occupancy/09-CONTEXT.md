@@ -68,6 +68,23 @@ employees, automatic creation of time entries.
   assigned hours, logged hours and remaining hours. No money. Employees also manage their own days
   off (D-06) and see their holiday calendar.
 
+### Added after research (orchestrator, 2026-12-01)
+- **D-11:** Absence precedence on a weekday: an Admin "extra day off" override wins; otherwise a "works"
+  override makes the day a working day; otherwise a holiday or own day off makes it absent (research A1).
+- **D-12:** A person with no working week in force has 0 available hours: allocation raises for them
+  are rejected (A2).
+- **D-13:** The person-to-calendar link is undated; calendars are multi-year per location ("Madrid"),
+  not per year, so changing a person's calendar is rare and rewrites availability for all months (A3).
+- **D-14:** Past months are read-only for allocations, enforced on the server (422) as well as in the
+  UI (A6). "Logged" = work time on projects excluding absence projects (A7). "Days off this month"
+  excludes holidays (A8). The plan for months beyond the materialized periods is projected read-only
+  from the contract terms (A9).
+- **D-15:** Allocating a person does not add them as a project member; allocations on archived
+  projects are allowed. Backend naming uses "Allocation" (Phase 8 already owns "Assignment" for
+  PM/AM); UI copy keeps "Assignments".
+- **D-16:** Over-allocation check is race-safe: per-member Postgres advisory transaction lock taken in
+  sorted order before reading the person's other allocations and availability.
+
 ### Claude's Discretion
 - Assignment editing UI shape (grid of people × months per project on the project summary, and/or a
   person × project grid in the Occupancy tab).
