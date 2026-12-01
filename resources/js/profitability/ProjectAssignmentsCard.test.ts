@@ -722,6 +722,13 @@ describe('ProjectAssignmentsCard', () => {
         );
     });
 
+    it('names the Add person trigger "Add person", not Reka’s "Show popup"', async () => {
+        await openEditor();
+        const trigger = query('profitability-assignments-picker')?.querySelector('button');
+        expect(text(trigger)).toBe('Add person');
+        expect(trigger?.getAttribute('aria-label')).toBe('Add person');
+    });
+
     it('saves a new person with their typed hours', async () => {
         await openEditor();
         axiosPut.mockResolvedValue({ status: 204 });
