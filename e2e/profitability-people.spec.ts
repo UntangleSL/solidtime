@@ -35,21 +35,23 @@ function serverMonth(): string {
 }
 
 /**
- * The day of the month of the first weekday between the 8th and the 14th of the UTC month `offset`
- * months from now. Between the 8th and the 14th, the day number appears once in the date picker grid
- * (outside days of the neighbouring months are 1-6 and 23-31), so a cell can be picked by its number.
+ * The first weekday between the 8th and the 14th of the UTC month `offset` months from now, as
+ * YYYY-MM-DD. Mid-month, so it never sits next to a month edge.
  */
-function weekdayOfMonth(offset: number): number {
+function weekdayOfMonth(offset: number): string {
     const now = new Date();
     for (let day = 8; day <= 14; day++) {
-        const weekday = new Date(
-            Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, day)
-        ).getUTCDay();
-        if (weekday >= 1 && weekday <= 5) {
-            return day;
+        const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, day));
+        if (date.getUTCDay() >= 1 && date.getUTCDay() <= 5) {
+            return date.toISOString().slice(0, 10);
         }
     }
     throw new Error('A week always has a weekday');
+}
+
+/** Months since year 0 of a YYYY-MM-DD date, to count the pages between two months. */
+function monthIndex(isoDate: string): number {
+    return Number(isoDate.slice(0, 4)) * 12 + Number(isoDate.slice(5, 7));
 }
 
 /**
@@ -140,19 +142,36 @@ async function memberName(ctx: TestContext, memberId: string): Promise<string> {
     return name as string;
 }
 
-/** Opens a DatePicker and picks a day of the month shown after `nextClicks` presses of Next. */
-async function pickDate(page: Page, picker: Locator, day: number, nextClicks = 0) {
+/**
+ * Opens a DatePicker and picks `date` (YYYY-MM-DD). The calendar opens on the picker's value (or
+ * today when empty), so it first pages from the month it shows to the date's month. Days are found
+ * by Reka's `data-value` (the cell's ISO date; outside days of the neighbouring months excluded).
+ *
+ * A day that is already selected is not clicked: Reka's single-date calendar deselects it, the
+ * DatePicker ignores a deselect and stays open. It happens in the days off dialog, where To moves
+ * along with From and so already holds the day. The value is right, so Escape closes the calendar,
+ * as a person would.
+ */
+async function pickDate(page: Page, picker: Locator, date: string) {
     await picker.getByRole('button').first().click();
     const firstCell = page.getByRole('gridcell').first();
     await expect(firstCell).toBeVisible({ timeout: 5000 });
-    for (let click = 0; click < nextClicks; click++) {
-        await page.getByRole('button', { name: /Next/i }).click();
+    const days = page.getByRole('gridcell').locator('[data-value]:not([data-outside-view])');
+    const shown = await days.first().getAttribute('data-value');
+    expect(shown).toBeTruthy();
+    const pages = monthIndex(date) - monthIndex(shown as string);
+    for (let click = 0; click < Math.abs(pages); click++) {
+        await page.getByRole('button', { name: pages > 0 ? 'Next page' : 'Previous page' }).click();
     }
-    await page
+    const day = page
         .getByRole('gridcell')
-        .filter({ hasText: new RegExp(`^${day}$`) })
-        .first()
-        .click();
+        .locator(`[data-value="${date}"]:not([data-outside-view])`);
+    await expect(day).toBeVisible();
+    if ((await day.getAttribute('data-selected')) !== null) {
+        await page.keyboard.press('Escape');
+    } else {
+        await day.click();
+    }
     await expect(firstCell).not.toBeVisible();
 }
 
@@ -191,7 +210,7 @@ test('admin creates a holiday calendar and assigns it to a person', async ({
     await expect(editor.getByTestId('profitability-calendar-rename-input')).toHaveValue('Madrid');
 
     // A weekday holiday next month
-    await pickDate(page, editor.getByTestId('profitability-holiday-date'), weekdayOfMonth(1), 1);
+    await pickDate(page, editor.getByTestId('profitability-holiday-date'), weekdayOfMonth(1));
     await editor.getByTestId('profitability-holiday-name').fill('Founders Day');
     await Promise.all([
         page.waitForResponse(
@@ -323,7 +342,7 @@ test('an employee sees the assignment on the Dashboard and marks days off', asyn
     const day = weekdayOfMonth(0);
     await pickDate(employeePage, dialog.getByTestId('profitability-days-off-from'), day);
     await pickDate(employeePage, dialog.getByTestId('profitability-days-off-to'), day);
-    await Promise.all([
+    const [added] = await Promise.all([
         employeePage.waitForResponse(
             (response) =>
                 response.url().endsWith('/me/days-off') &&
@@ -332,6 +351,7 @@ test('an employee sees the assignment on the Dashboard and marks days off', asyn
         ),
         dialog.getByTestId('profitability-days-off-add').click(),
     ]);
+    expect(added.request().postDataJSON()).toMatchObject({ starts_on: day, ends_on: day });
     await expect(employeePage.getByText('Days off added.')).toBeVisible();
     await expect(dialog.getByTestId('profitability-days-off-row')).toHaveCount(1);
 
