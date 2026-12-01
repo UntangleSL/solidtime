@@ -520,4 +520,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 6. Out-of-Sync Detection | done | Complete | 2026-11-25 |
 | 7. Hardening & Release | 7/7 | Complete (owner UAT pending) | 2026-11-27 |
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
-| 9. People Assignment & Occupancy | 18/18 | In Progress | - |
+| 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
