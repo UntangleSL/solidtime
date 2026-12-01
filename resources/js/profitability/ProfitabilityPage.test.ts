@@ -9,6 +9,7 @@ import {
     readQueryParam,
     replaceQueryParam,
     resolveActiveView,
+    useWorkPlanningProps,
     viewKeyFromPath,
     visibleViews,
 } from './labels';
@@ -95,6 +96,20 @@ describe('view discovery', () => {
         expect(visibleViews(undefined, ['projects'])).toEqual([]);
     });
 
+    it('places the occupancy view between people and settings', () => {
+        expect(
+            visibleViews(
+                ['settings', 'occupancy', 'projects'],
+                ['projects', 'occupancy', 'settings']
+            )
+        ).toEqual(['projects', 'occupancy', 'settings']);
+        // A project manager gets projects and occupancy, in that order
+        expect(visibleViews(['occupancy', 'projects'], ['projects', 'occupancy'])).toEqual([
+            'projects',
+            'occupancy',
+        ]);
+    });
+
     it('falls back to the first view for an unknown or forbidden value', () => {
         expect(resolveActiveView('clients', ['projects', 'clients'])).toBe('clients');
         expect(resolveActiveView('settings', ['projects', 'clients'])).toBe('projects');
@@ -162,6 +177,35 @@ describe('ProfitabilityPage', () => {
         await nextTick();
 
         expect(replaceState).not.toHaveBeenCalled();
+    });
+});
+
+describe('useWorkPlanningProps', () => {
+    afterEach(() => {
+        delete pageProps.workPlanning;
+    });
+
+    it('is disabled when the page has no workPlanning prop', () => {
+        expect(useWorkPlanningProps().value).toEqual({ enabled: false });
+        pageProps.workPlanning = null;
+        expect(useWorkPlanningProps().value).toEqual({ enabled: false });
+    });
+
+    it('returns the shared object when the page has one', () => {
+        const workPlanning = {
+            enabled: true,
+            urls: {
+                my_assignments:
+                    'https://app.example.test/profitability/organizations/org-1/me/assignments',
+                days_off: 'https://app.example.test/profitability/organizations/org-1/me/days-off',
+            },
+            labels: {
+                my_assignments: { title: 'My assignments' },
+                days_off: { title_self: 'My days off' },
+            },
+        };
+        pageProps.workPlanning = workPlanning;
+        expect(useWorkPlanningProps().value).toBe(workPlanning);
     });
 });
 

@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Tests\Feature\Profitability;
 
 use App\Enums\Role;
+use App\Models\Client;
+use App\Models\Member;
 use App\Models\Organization;
 use App\Models\Project;
 use App\Models\User;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Http\Middleware\ShareProfitabilityInertiaData;
+use App\Profitability\Http\Middleware\ShareWorkPlanningInertiaData;
+use App\Profitability\Models\ClientAccountManager;
+use App\Profitability\Models\ProjectManager;
 use App\Profitability\ProfitabilityServiceProvider;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia;
@@ -19,9 +24,12 @@ use PHPUnit\Framework\Attributes\UsesClass;
 use Tests\TestCaseWithDatabase;
 
 #[CoversClass(ShareProfitabilityInertiaData::class)]
+#[CoversClass(ShareWorkPlanningInertiaData::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
+#[UsesClass(ProjectManager::class)]
+#[UsesClass(ClientAccountManager::class)]
 class SharedPropTest extends TestCaseWithDatabase
 {
     private const string MONEY_KEY = '/(amount|cost|margin|revenue|cents)/i';
@@ -40,6 +48,20 @@ class SharedPropTest extends TestCaseWithDatabase
         return Project::factory()->forOrganization($organization)->billable()->create();
     }
 
+    private function assignProjectManager(Project $project, Member $member): void
+    {
+        $assignment = new ProjectManager(['project_id' => $project->getKey(), 'member_id' => $member->getKey()]);
+        $assignment->organization_id = $project->organization_id;
+        $assignment->save();
+    }
+
+    private function assignAccountManager(Client $client, Member $member): void
+    {
+        $assignment = new ClientAccountManager(['client_id' => $client->getKey(), 'member_id' => $member->getKey()]);
+        $assignment->organization_id = $client->organization_id;
+        $assignment->save();
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -49,6 +71,22 @@ class SharedPropTest extends TestCaseWithDatabase
         $prop = null;
         $response->assertInertia(function (AssertableInertia $page) use (&$prop): void {
             $prop = $page->toArray()['props']['profitability'] ?? null;
+        });
+        $this->assertIsArray($prop);
+
+        /** @var array<string, mixed> $prop */
+        return $prop;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function workPlanningProp(TestResponse $response): array
+    {
+        $response->assertStatus(200);
+        $prop = null;
+        $response->assertInertia(function (AssertableInertia $page) use (&$prop): void {
+            $prop = $page->toArray()['props']['workPlanning'] ?? null;
         });
         $this->assertIsArray($prop);
 
@@ -123,7 +161,10 @@ class SharedPropTest extends TestCaseWithDatabase
         $organizationUrl = url('profitability/organizations/'.$data->organization->getKey());
         $this->assertTrue($prop['enabled']);
         $this->assertSame($organizationUrl, $prop['organization_url']);
-        $this->assertSame(['summary_url' => $organizationUrl.'/projects/'.$project->getKey().'/summary'], $prop['project']);
+        $this->assertSame([
+            'summary_url' => $organizationUrl.'/projects/'.$project->getKey().'/summary',
+            'assignments_url' => $organizationUrl.'/projects/'.$project->getKey().'/assignments',
+        ], $prop['project']);
         // The URL the client fetches is exactly the named summary route
         $this->assertSame(route('profitability.projects.summary', [
             'organization' => $data->organization->getKey(),
@@ -138,9 +179,12 @@ class SharedPropTest extends TestCaseWithDatabase
         // Placeholders reach the client unfilled
         $this->assertSame('Since :date', $labels['summary']['since']);
         $this->assertSame('Amount sold', $labels['money']['kpi']['amount_sold']);
-        // The full tree mirrors the English file key by key
+        $this->assertArrayHasKey('assignments', $labels);
+        $this->assertArrayHasKey('occupancy', $labels);
+        // The full tree mirrors the English file key by key, minus the employee groups of workPlanning
         $english = trans('profitability', [], 'en');
         $this->assertIsArray($english);
+        unset($english['my_assignments'], $english['days_off']);
         $this->assertSame(array_keys($english), array_keys($labels));
     }
 
@@ -194,5 +238,195 @@ class SharedPropTest extends TestCaseWithDatabase
         $this->assertTrue($prop['enabled']);
         $this->assertArrayNotHasKey('project', $prop);
         $this->assertSame(['nav' => 'Profitability'], $prop['labels']);
+    }
+
+    public function test_employee_gets_work_planning_with_urls_and_two_label_groups_on_the_dashboard(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->get(route('dashboard', [], false));
+        $workPlanning = $this->workPlanningProp($response);
+        $profitability = $this->profitabilityProp($response);
+
+        // Assert
+        $organizationUrl = url('profitability/organizations/'.$data->organization->getKey());
+        $this->assertSame(['enabled', 'urls', 'labels'], array_keys($workPlanning));
+        $this->assertTrue($workPlanning['enabled']);
+        $this->assertSame([
+            'my_assignments' => $organizationUrl.'/me/assignments',
+            'days_off' => $organizationUrl.'/me/days-off',
+        ], $workPlanning['urls']);
+        $labels = $workPlanning['labels'];
+        $this->assertIsArray($labels);
+        $labelKeys = array_keys($labels);
+        sort($labelKeys);
+        $this->assertSame(['days_off', 'my_assignments'], $labelKeys);
+        $this->assertSame('My assignments', $labels['my_assignments']['title']);
+        // Phase 8 invariant: no Profitability scope, nothing in the profitability prop
+        $this->assertSame(['enabled' => false], $profitability);
+    }
+
+    public function test_profitability_labels_never_carry_my_assignments_or_days_off(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = $this->billableProject($data->organization);
+        $this->actAs($data->user);
+
+        // Act
+        $onProject = $this->profitabilityProp($this->get(route('projects.show', ['project' => $project->getKey()], false)));
+        $onPage = $this->profitabilityProp($this->get(route('profitability', [], false)));
+
+        // Assert: the full scope gets every Phase 9 manager group, never the employee ones
+        foreach (['projects.show' => $onProject, 'profitability' => $onPage] as $page => $prop) {
+            $labels = $prop['labels'];
+            $this->assertIsArray($labels, $page);
+            $this->assertArrayHasKey('assignments', $labels, $page);
+            $this->assertArrayHasKey('occupancy', $labels, $page);
+            $this->assertArrayNotHasKey('my_assignments', $labels, $page);
+            $this->assertArrayNotHasKey('days_off', $labels, $page);
+        }
+    }
+
+    public function test_project_manager_project_page_gets_the_assignments_url_and_both_groups(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $project = $this->billableProject($data->organization);
+        $this->assignProjectManager($project, $data->member);
+        $this->actAs($data->user);
+
+        // Act
+        $prop = $this->profitabilityProp($this->get(route('projects.show', ['project' => $project->getKey()], false)));
+
+        // Assert
+        $projectUrl = url('profitability/organizations/'.$data->organization->getKey()).'/projects/'.$project->getKey();
+        $this->assertTrue($prop['enabled']);
+        $this->assertSame([
+            'summary_url' => $projectUrl.'/summary',
+            'assignments_url' => $projectUrl.'/assignments',
+        ], $prop['project']);
+        $labels = $prop['labels'];
+        $this->assertIsArray($labels);
+        $this->assertArrayHasKey('assignments', $labels);
+        $this->assertArrayHasKey('occupancy', $labels);
+        $this->assertArrayNotHasKey('money', $labels);
+        $this->assertArrayNotHasKey('admin', $labels);
+        $this->assertArrayNotHasKey('my_assignments', $labels);
+        $this->assertArrayNotHasKey('days_off', $labels);
+    }
+
+    public function test_account_manager_only_gets_no_assignments_url_and_no_occupancy_groups(): void
+    {
+        // Arrange: an account manager of the project's client who manages no project
+        $data = $this->createUserWithRole(Role::Employee);
+        $client = Client::factory()->forOrganization($data->organization)->create();
+        $project = Project::factory()->forOrganization($data->organization)->forClient($client)->billable()->create();
+        $this->assignAccountManager($client, $data->member);
+        $this->actAs($data->user);
+
+        // Act
+        $prop = $this->profitabilityProp($this->get(route('projects.show', ['project' => $project->getKey()], false)));
+
+        // Assert: the summary as in Phase 8, nothing from Phase 9
+        $projectUrl = url('profitability/organizations/'.$data->organization->getKey()).'/projects/'.$project->getKey();
+        $this->assertTrue($prop['enabled']);
+        $this->assertSame(['summary_url' => $projectUrl.'/summary'], $prop['project']);
+        $labels = $prop['labels'];
+        $this->assertIsArray($labels);
+        $this->assertArrayHasKey('money', $labels);
+        $this->assertArrayNotHasKey('assignments', $labels);
+        $this->assertArrayNotHasKey('occupancy', $labels);
+        $this->assertArrayNotHasKey('my_assignments', $labels);
+        $this->assertArrayNotHasKey('days_off', $labels);
+        $this->assertArrayNotHasKey('assignments_url', $prop['project']);
+    }
+
+    public function test_placeholder_and_user_without_organization_get_work_planning_disabled(): void
+    {
+        // Arrange: a placeholder member
+        $placeholder = $this->createUserWithRole(Role::Placeholder);
+        $this->actAs($placeholder->user);
+
+        // Act + Assert
+        $this->assertSame(['enabled' => false], $this->workPlanningProp($this->get(route('dashboard', [], false))));
+
+        // Arrange: a user without a current organization
+        $loner = User::factory()->create();
+        $this->actAs($loner);
+
+        // Act + Assert
+        $this->assertSame(['enabled' => false], $this->workPlanningProp($this->get(route('dashboard', [], false))));
+
+        // Arrange: a user whose current organization is one they are not a member of
+        $other = $this->createUserWithRole(Role::Owner);
+        $outsider = User::factory()->create();
+        $outsider->current_team_id = $other->organization->getKey();
+        $this->actAs($outsider);
+
+        // Act + Assert
+        $this->assertSame(['enabled' => false], $this->workPlanningProp($this->get(route('dashboard', [], false))));
+    }
+
+    public function test_work_planning_has_no_labels_on_other_pages(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $project = $this->billableProject($data->organization);
+        $this->actAs($data->user);
+
+        // Act
+        $prop = $this->workPlanningProp($this->get(route('projects.show', ['project' => $project->getKey()], false)));
+
+        // Assert: the URLs on every page, the copy only where it is used
+        $organizationUrl = url('profitability/organizations/'.$data->organization->getKey());
+        $this->assertSame([
+            'enabled' => true,
+            'urls' => [
+                'my_assignments' => $organizationUrl.'/me/assignments',
+                'days_off' => $organizationUrl.'/me/days-off',
+            ],
+        ], $prop);
+    }
+
+    public function test_no_money_key_in_work_planning(): void
+    {
+        // Arrange
+        $owner = $this->createUserWithRole(Role::Owner);
+        $employee = $this->createUserWithRole(Role::Employee);
+        $pages = [
+            'owner' => [$owner, $this->billableProject($owner->organization), true],
+            'employee' => [$employee, $this->billableProject($employee->organization), false],
+        ];
+        $withLabels = 0;
+
+        foreach ($pages as $who => [$data, $project, $opensProfitability]) {
+            $this->actAs($data->user);
+            $responses = [
+                'dashboard' => $this->get(route('dashboard', [], false)),
+                'projects.show' => $this->get(route('projects.show', ['project' => $project->getKey()], false)),
+            ];
+            if ($opensProfitability) {
+                $responses['profitability'] = $this->get(route('profitability', [], false));
+            }
+
+            foreach ($responses as $page => $response) {
+                // Act
+                $prop = $this->workPlanningProp($response);
+
+                // Assert
+                $this->assertTrue($prop['enabled'], $who.' on '.$page);
+                $this->assertSame([], $this->moneyKeys($prop), $who.' on '.$page);
+                if (isset($prop['labels'])) {
+                    $withLabels++;
+                }
+            }
+        }
+
+        // Assert: the scan is not vacuous (copy on the owner's dashboard and page, the employee's dashboard)
+        $this->assertSame(3, $withLabels);
     }
 }
