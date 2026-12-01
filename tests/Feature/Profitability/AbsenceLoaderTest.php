@@ -325,4 +325,127 @@ class AbsenceLoaderTest extends TestCaseWithDatabase
         $this->assertSame($other->organization->getKey(), $foreign->organization_id);
         $this->assertSame(2, CalendarHoliday::query()->whereDate('date', '=', '2027-03-19')->count());
     }
+
+    public function test_rows_outside_the_range_are_ignored(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $calendar = $this->createCalendar($data->organization, 'Madrid');
+        $this->addHoliday($calendar, '2027-02-28');
+        $this->addHoliday($calendar, '2027-04-01');
+        $this->linkCalendar($data->member, $calendar);
+        $this->addDayOff($data->member, '2027-02-20', '2027-02-28');
+        $this->addDayOff($data->member, '2027-02-25', '2027-03-02');
+        $this->addOverride($data->member, AbsenceOverrideKind::DayOff, '2027-04-01', '2027-04-02');
+        $this->addOverride($data->member, AbsenceOverrideKind::Works, '2027-04-01', '2027-04-01');
+        [$from, $to] = $this->march();
+
+        // Act
+        $result = $this->loader()->forMembers($data->organization->getKey(), [$data->member->getKey()], $from, $to);
+
+        // Assert: only the day off spanning the range start is returned, as stored (unclipped)
+        $inputs = $result[$data->member->getKey()];
+        $this->assertSame([], $inputs['holidays']);
+        $this->assertSame([['2027-02-25', '2027-03-02']], $inputs['days_off']);
+        $this->assertSame([], $inputs['works']);
+        $this->assertSame([], $inputs['extra']);
+    }
+
+    public function test_rows_of_another_organization_are_ignored(): void
+    {
+        // Arrange: the other organization has its own calendar, linked to its own member, with absence rows
+        $data = $this->createUserWithRole(Role::Employee);
+        $foreign = $this->createUserWithRole(Role::Employee);
+        $foreignCalendar = $this->createCalendar($foreign->organization, 'Madrid');
+        $this->addHoliday($foreignCalendar, '2027-03-19');
+        $this->linkCalendar($foreign->member, $foreignCalendar);
+        $this->addDayOff($foreign->member, '2027-03-22', '2027-03-24');
+        $this->addOverride($foreign->member, AbsenceOverrideKind::Works, '2027-03-05', '2027-03-05', 'Private note');
+        $this->addOverride($foreign->member, AbsenceOverrideKind::DayOff, '2027-03-12', '2027-03-12');
+        $ownCalendar = $this->createCalendar($data->organization, 'Valencia');
+        $this->addHoliday($ownCalendar, '2027-03-18');
+        $this->linkCalendar($data->member, $ownCalendar);
+        [$from, $to] = $this->march();
+
+        // Act: a foreign member id is passed with the own organization
+        $result = $this->loader()->forMembers(
+            $data->organization->getKey(),
+            [$data->member->getKey(), $foreign->member->getKey()],
+            $from,
+            $to,
+        );
+
+        // Assert
+        $empty = ['holidays' => [], 'days_off' => [], 'works' => [], 'extra' => []];
+        $this->assertSame($empty, $result[$foreign->member->getKey()]);
+        $this->assertSame(['2027-03-18' => true], $result[$data->member->getKey()]['holidays']);
+        $this->assertSame([], $result[$data->member->getKey()]['days_off']);
+    }
+
+    public function test_every_requested_member_is_in_the_result(): void
+    {
+        // Arrange: three members, only one with data
+        $data = $this->createUserWithRole(Role::Employee);
+        $third = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->addDayOff($data->member, '2027-03-22', '2027-03-24');
+        $memberIds = [$data->member->getKey(), $data->ownerMember->getKey(), $third->getKey()];
+        [$from, $to] = $this->march();
+
+        // Act
+        $result = $this->loader()->forMembers($data->organization->getKey(), $memberIds, $from, $to);
+
+        // Assert
+        $this->assertEqualsCanonicalizing($memberIds, array_keys($result));
+        $empty = ['holidays' => [], 'days_off' => [], 'works' => [], 'extra' => []];
+        $this->assertSame($empty, $result[$data->ownerMember->getKey()]);
+        $this->assertSame($empty, $result[$third->getKey()]);
+        $this->assertSame([['2027-03-22', '2027-03-24']], $result[$data->member->getKey()]['days_off']);
+    }
+
+    public function test_three_queries_for_many_members(): void
+    {
+        // Arrange: ten members, each with a calendar, a day off and both override kinds
+        $data = $this->createUserWithRole(Role::Owner);
+        $calendar = $this->createCalendar($data->organization, 'Madrid');
+        $this->addHoliday($calendar, '2027-03-19');
+        $memberIds = [];
+        for ($i = 0; $i < 10; $i++) {
+            $member = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+            $this->linkCalendar($member, $calendar);
+            $this->addDayOff($member, '2027-03-22', '2027-03-24');
+            $this->addOverride($member, AbsenceOverrideKind::Works, '2027-03-19', '2027-03-19');
+            $this->addOverride($member, AbsenceOverrideKind::DayOff, '2027-03-26', '2027-03-26');
+            $memberIds[] = $member->getKey();
+        }
+        [$from, $to] = $this->march();
+        $this->enableQueryLog();
+
+        // Act
+        $result = $this->loader()->forMembers($data->organization->getKey(), $memberIds, $from, $to);
+
+        // Assert
+        $this->assertQueryCount(3);
+        $this->assertCount(10, $result);
+        foreach ($memberIds as $memberId) {
+            $this->assertSame(['2027-03-19' => true], $result[$memberId]['holidays']);
+            $this->assertSame([['2027-03-22', '2027-03-24']], $result[$memberId]['days_off']);
+            $this->assertSame([['2027-03-19', '2027-03-19']], $result[$memberId]['works']);
+            $this->assertSame([['2027-03-26', '2027-03-26']], $result[$memberId]['extra']);
+        }
+    }
+
+    public function test_empty_member_list_runs_no_query(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        [$from, $to] = $this->march();
+        $this->enableQueryLog();
+
+        // Act
+        $result = $this->loader()->forMembers($data->organization->getKey(), [], $from, $to);
+
+        // Assert
+        $this->assertSame([], $result);
+        $this->assertQueryCount(0);
+    }
 }
