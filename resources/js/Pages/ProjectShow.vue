@@ -34,6 +34,7 @@ import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import { useTableSortState } from '@/utils/useTableSortState';
 import ProjectSummaryCard from '@/profitability/ProjectSummaryCard.vue';
+import ProjectAssignmentsCard from '@/profitability/ProjectAssignmentsCard.vue';
 
 const { projects } = useProjectsQuery();
 
@@ -154,6 +155,7 @@ const billableRatesLocked = computed(() => !canUseBillableRates());
             </div>
         </MainContainer>
         <ProjectSummaryCard :project-id="projectId" />
+        <ProjectAssignmentsCard :project-id="projectId" />
         <MainContainer>
             <div class="grid lg:grid-cols-2 gap-x-6 pt-6">
                 <div>
