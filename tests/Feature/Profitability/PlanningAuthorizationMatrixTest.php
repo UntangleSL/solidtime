@@ -19,6 +19,7 @@ use App\Profitability\Http\Controllers\DaysOffController;
 use App\Profitability\Http\Controllers\HolidayCalendarsController;
 use App\Profitability\Http\Controllers\MyAssignmentsController;
 use App\Profitability\Http\Controllers\OccupancyViewController;
+use App\Profitability\Http\Controllers\PersonAllocationsController;
 use App\Profitability\Http\Controllers\ProjectAllocationsController;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\ClientAccountManager;
@@ -44,8 +45,9 @@ use Tests\TestCaseWithDatabase;
 
 /**
  * Every Phase 9 route against every scope (D-03, D-09, D-10, Phase 8 D-16): Owner and Admin reach the
- * holiday calendars, the days off and overrides of any person, the allocations of every project and the
- * Occupancy view; the project manager of PA reaches PA's allocations and the Occupancy view; every member
+ * holiday calendars, the days off and overrides of any person, the allocations of every project, the
+ * Occupancy view and its per-person allocations panel; the project manager of PA reaches PA's allocations,
+ * the Occupancy view and the per-person panel (editing PA only); every member
  * reaches their own assignments and days off; everyone else gets a plain 404. AuthorizationMatrixTest
  * covers the Phase 8 routes; PLANNING_CONTROLLERS decides which routes belong here, so together the two
  * matrices cover every route of a profitability controller.
@@ -62,6 +64,7 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(ProjectAllocationsController::class)]
 #[CoversClass(OccupancyViewController::class)]
 #[CoversClass(MyAssignmentsController::class)]
+#[CoversClass(PersonAllocationsController::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -134,7 +137,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     private const string PROJECT_B = 'Quokka Rebrand';
 
     /**
-     * Every route of the six Phase 9 controllers: method, route parameters (route parameter => fixture
+     * Every route of the seven Phase 9 controllers (23 routes; the per-person allocations of the Occupancy
+     * panel joined on 2026-12-03): method, route parameters (route parameter => fixture
      * key; `{memberId}`, never `{member}`), body (a key of validBody() or null) and the expected status
      * per scope ('ok' is the route's `success` status). A new Phase 9 route must get a row here
      * (test_every_planning_route_is_in_the_matrix). Never weaken an expectation to make it pass: a
@@ -280,6 +284,20 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'params' => ['organization' => 'organization'],
             'body' => null,
             'success' => 200,
+            'expect' => self::PLANNERS,
+        ],
+        'profitability.people.allocations' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization', 'memberId' => 'employee_member'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::PLANNERS,
+        ],
+        'profitability.people.allocations.update' => [
+            'method' => 'PUT',
+            'params' => ['organization' => 'organization', 'memberId' => 'employee_member'],
+            'body' => 'person_allocation',
+            'success' => 204,
             'expect' => self::PLANNERS,
         ],
         'profitability.me.assignments' => [
@@ -495,6 +513,10 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'allocation' => ['cells' => [
                 ['member_id' => $ids['employee_member'], 'month' => '2027-04-01', 'planned_seconds' => 20 * self::HOUR],
             ]],
+            // The employee's 20 h on PA in April, from the Occupancy panel: the same free hours
+            'person_allocation' => ['cells' => [
+                ['project_id' => $ids['project_a'], 'month' => '2027-04-01', 'planned_seconds' => 20 * self::HOUR],
+            ]],
             default => $this->fail('No body for '.$key),
         };
     }
@@ -608,7 +630,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         // Assert: a new route of a Phase 9 controller breaks this equality until it gets a MATRIX row; a
         // route of any other profitability controller breaks AuthorizationMatrixTest's canary instead
         $this->assertSame($expected, $names, 'A new Phase 9 route needs a MATRIX row with its status for every scope');
-        $this->assertCount(21, $names);
+        $this->assertCount(23, $names);
         foreach (AuthorizationMatrixTest::PLANNING_CONTROLLERS as $controller) {
             $this->assertArrayHasKey($controller, $served, $controller.' serves no route');
         }
@@ -700,6 +722,17 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         $employee = array_values(array_filter($candidates, fn (array $candidate): bool => $candidate['member_id'] === $ids['employee_member']));
         $this->assertCount(1, $employee);
         $this->assertSame(10 * self::HOUR, $employee[0]['months']['2027-03-01']['assigned_elsewhere_seconds']);
+
+        // Assert: the person panel names PA (editable) and folds the employee's PB hours into a bare
+        // "other projects" total (DC-1)
+        $person = $answers['profitability.people.allocations'];
+        $person->assertOk();
+        $this->assertSame(
+            [$ids['project_a']],
+            array_map(fn (array $project): string => $project['project_id'], (array) $person->json('data.projects')),
+        );
+        $this->assertTrue($person->json('data.projects.0.can_edit'));
+        $this->assertSame(['2027-03-01' => 10 * self::HOUR], $person->json('data.other_months'));
 
         // Assert: the scan is not vacuous, the employee's own assignments do name PB
         $mine = $this->isolated($fixture->users['employee'], fn (): TestResponse => $this->send('profitability.me.assignments', $ids));
