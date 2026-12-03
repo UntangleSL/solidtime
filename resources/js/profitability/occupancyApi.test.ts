@@ -1,15 +1,101 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import axios from 'axios';
 import {
     cellStatus,
+    DEFAULT_OCCUPANCY_WINDOW_LENGTH,
+    fetchOccupancy,
     freeForSort,
+    OCCUPANCY_WINDOW_LENGTHS,
+    OCCUPANCY_WINDOW_STORAGE_KEY,
+    occupancyParams,
     overMonthCount,
     parseOccupancy,
     parseOccupancyRow,
+    parseWindowLength,
+    readStoredWindowLength,
     sortRows,
+    storeWindowLength,
     type OccupancyRow,
 } from './occupancyApi';
 
+vi.mock('axios', () => ({
+    default: { get: vi.fn() },
+}));
+
+const axiosGet = vi.mocked(axios.get);
+
 const H = 3600;
+
+describe('window length', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('offers 1, 3, 6 and 12 months with 3 by default', () => {
+        expect(OCCUPANCY_WINDOW_LENGTHS).toEqual([1, 3, 6, 12]);
+        expect(DEFAULT_OCCUPANCY_WINDOW_LENGTH).toBe(3);
+        expect(OCCUPANCY_WINDOW_STORAGE_KEY).toBe('profitability.occupancy.months');
+    });
+
+    it('parses only 1, 3, 6 and 12, as numbers or decimal text', () => {
+        expect(parseWindowLength('1')).toBe(1);
+        expect(parseWindowLength('12')).toBe(12);
+        expect(parseWindowLength(6)).toBe(6);
+        for (const value of ['5', '0', '24', '06', '6.5', ' 6', 'six', '', null, undefined, 6.5]) {
+            expect(parseWindowLength(value)).toBeNull();
+        }
+    });
+
+    it('stores and reads the length, null for anything else or a blocked storage', () => {
+        expect(readStoredWindowLength()).toBeNull();
+        storeWindowLength(12);
+        expect(window.localStorage.getItem('profitability.occupancy.months')).toBe('12');
+        expect(readStoredWindowLength()).toBe(12);
+        window.localStorage.setItem('profitability.occupancy.months', '7');
+        expect(readStoredWindowLength()).toBeNull();
+
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('blocked');
+        });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('full');
+        });
+        expect(readStoredWindowLength()).toBeNull();
+        expect(() => storeWindowLength(6)).not.toThrow();
+    });
+});
+
+describe('fetchOccupancy', () => {
+    const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
+
+    beforeEach(() => {
+        axiosGet.mockReset();
+        axiosGet.mockResolvedValue({ data: { data: [], meta: {} } });
+    });
+
+    it('always sends months, and from only when set', async () => {
+        expect(occupancyParams(null, 3)).toEqual({ months: 3 });
+        expect(occupancyParams('2027-03', 12)).toEqual({ from: '2027-03', months: 12 });
+
+        await fetchOccupancy(ORG_URL, null);
+        expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { months: 3 },
+        });
+        await fetchOccupancy(ORG_URL, '2027-03', 6);
+        expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { from: '2027-03', months: 6 },
+        });
+    });
+
+    it('rejects a malformed body', async () => {
+        axiosGet.mockResolvedValue({ data: { data: 'nope' } });
+        await expect(fetchOccupancy(ORG_URL, null, 1)).rejects.toThrow('Malformed occupancy view');
+    });
+});
 
 function month(overrides: Record<string, unknown> = {}) {
     return {
@@ -35,6 +121,7 @@ describe('parseOccupancy', () => {
             meta: {
                 from: '2027-03',
                 months: ['2027-03-01', '2027-04-01'],
+                window_months: 3,
                 current_month: '2027-03-01',
                 today: '2027-03-15',
                 kpi: {
@@ -65,6 +152,7 @@ describe('parseOccupancy', () => {
             meta: {
                 from: '2027-03',
                 months: ['2027-03-01', '2027-04-01'],
+                window_months: 3,
                 current_month: '2027-03-01',
                 today: '2027-03-15',
                 kpi: {
@@ -121,6 +209,7 @@ describe('parseOccupancy', () => {
         expect(parsed?.meta).toEqual({
             from: null,
             months: [],
+            window_months: null,
             current_month: null,
             today: null,
             kpi: null,

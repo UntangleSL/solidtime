@@ -294,6 +294,10 @@ return [
         'empty_body_pm' => 'An Admin sets each person\'s working week. Available hours appear here once it is set.',
         'meter_valuetext' => ':assigned of :available assigned, :free',
         'meter_no_free' => 'no free hours',
+        // The window length picker of the toolbar (owner request 2026-12-03)
+        'window_length' => 'Months',
+        'window_length_option' => ':count months',
+        'window_length_option_one' => '1 month',
         // The per-person editor opened from a person's name (owner request 2026-12-03)
         'person' => [
             'open_aria' => 'Open the assignments of :name',

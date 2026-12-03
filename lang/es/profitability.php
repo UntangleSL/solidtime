@@ -288,6 +288,10 @@ return [
         'empty_body_pm' => 'Un administrador define la jornada semanal de cada persona. Las horas disponibles aparecen aquí cuando esté definida.',
         'meter_valuetext' => ':assigned de :available asignadas, :free',
         'meter_no_free' => 'sin horas libres',
+        // El selector de duración de la ventana (petición del propietario 2026-12-03)
+        'window_length' => 'Meses',
+        'window_length_option' => ':count meses',
+        'window_length_option_one' => '1 mes',
         // El editor por persona que abre el nombre de una persona (petición del propietario 2026-12-03)
         'person' => [
             'open_aria' => 'Abrir las asignaciones de :name',

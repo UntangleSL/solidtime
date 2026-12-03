@@ -14,21 +14,28 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\Rule;
 
 /**
- * The Occupancy view of the Profitability page (PEOP-05, D-09): per person and month, six months from
- * `?from=YYYY-MM`, the available, assigned and logged hours, plus the KPIs of the first month.
+ * The Occupancy view of the Profitability page (PEOP-05, D-09): per person and month, `?months=` months
+ * (1, 3, 6 or 12; default 3, owner request 2026-12-03) from `?from=YYYY-MM`, the available, assigned
+ * and logged hours, plus the KPIs of the first month.
  *
  * Owner, Admin and every project manager (the AccessScope occupancy gate); account managers who manage
  * no project, core Managers, employees, placeholders and outsiders get the same plain 404 as an unknown
  * organization (no oracle). Hours only, never a project name (UI-D18).
  *
  * A malformed `from`, or one outside 2000-2100, falls back to the current month in the profitability
- * timezone; "today" and the current month always come from that timezone (Pattern 4).
+ * timezone; "today" and the current month always come from that timezone (Pattern 4). Any other
+ * `months` value is a 422 (the whitelist bounds the window, T-261203-jh7-01); the access check runs
+ * first, so an outsider still gets the plain 404.
  */
 class OccupancyViewController extends Controller
 {
-    private const int WINDOW_MONTHS = 6;
+    public const int DEFAULT_WINDOW_MONTHS = 3;
+
+    /** @var list<int> */
+    public const array WINDOW_LENGTHS = [1, 3, 6, 12];
 
     public function __construct(
         private readonly ProfitabilityAccess $access,
@@ -44,13 +51,19 @@ class OccupancyViewController extends Controller
             throw (new ModelNotFoundException)->setModel(Organization::class);
         }
 
+        $validated = $request->validate([
+            'months' => ['sometimes', 'integer', Rule::in(self::WINDOW_LENGTHS)],
+        ]);
+        $windowMonths = isset($validated['months']) ? (int) $validated['months'] : self::DEFAULT_WINDOW_MONTHS;
+
         $now = now()->toImmutable();
         $today = $now->setTimezone($this->consumption->timezone())->startOfDay();
         $currentMonth = $today->startOfMonth();
         $from = $this->parseFrom($request->query('from')) ?? $currentMonth;
 
-        $months = [];
-        for ($i = 0; $i < self::WINDOW_MONTHS; $i++) {
+        // The first month always exists (its KPIs head the view); the rest follow up to the length
+        $months = [$from->format('Y-m-d')];
+        for ($i = 1; $i < $windowMonths; $i++) {
             $months[] = $from->addMonthsNoOverflow($i)->format('Y-m-d');
         }
 
@@ -61,6 +74,7 @@ class OccupancyViewController extends Controller
             'meta' => [
                 'from' => $from->format('Y-m'),
                 'months' => $months,
+                'window_months' => $windowMonths,
                 'current_month' => $currentMonth->format('Y-m-d'),
                 'today' => $today->format('Y-m-d'),
                 'kpi' => $result['kpi'],

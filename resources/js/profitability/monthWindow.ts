@@ -1,7 +1,9 @@
 import dayjs from 'dayjs';
 
-// The six-month window of the project assignments card and the Occupancy tab (UI-D19): six
-// consecutive months, arrows move six months, the default starts at the current month. "Now" always
+// The month window of the project assignments card, the person dialog and the Occupancy tab (UI-D19):
+// consecutive months, arrows move by the window length, the default starts at the current month. The
+// card and the dialog keep six months (WINDOW_SIZE); the Occupancy tab lets the viewer pick 1, 3, 6
+// or 12 (owner request 2026-12-03) and passes its length to `windowMonths`. "Now" always
 // comes from the server (`meta.current_month`), never from the browser clock, so the window and the
 // past/current marks agree with the server's time zone. Pure: no Vue, no request.
 
@@ -39,10 +41,14 @@ export function shiftWindow(from: string, delta: number): string {
     return format(Math.floor(index / 12), ((index % 12) + 12) % 12);
 }
 
-/** The six months of the window starting at `from`, as `YYYY-MM-01`. */
-export function windowMonths(from: string): string[] {
+/**
+ * The `size` months (six by default) of the window starting at `from`, as `YYYY-MM-01`. Empty for a
+ * malformed `from` or a size below one.
+ */
+export function windowMonths(from: string, size: number = WINDOW_SIZE): string[] {
     if (!parse(from)) return [];
-    return Array.from({ length: WINDOW_SIZE }, (_, offset) => `${shiftWindow(from, offset)}-01`);
+    const length = Math.max(0, Math.trunc(size));
+    return Array.from({ length }, (_, offset) => `${shiftWindow(from, offset)}-01`);
 }
 
 /**

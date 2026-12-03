@@ -3,6 +3,7 @@ import { computed, nextTick } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
+import { Select, SelectItem } from '@/packages/ui/src/select';
 import OccupancyView from './OccupancyView.vue';
 
 const { pageProps } = vi.hoisted(() => ({
@@ -88,6 +89,9 @@ const labels = {
         empty_body_pm: 'An Admin sets each person’s working week.',
         meter_valuetext: ':assigned of :available assigned, :free',
         meter_no_free: 'no free hours',
+        window_length: 'Months',
+        window_length_option: ':count months',
+        window_length_option_one: '1 month',
         person: {
             open_aria: 'Open the assignments of :name',
             title: ':name: assignments',
@@ -229,6 +233,7 @@ describe('OccupancyView', () => {
         for (const key of Object.keys(pageProps)) delete pageProps[key];
         axiosGet.mockReset();
         window.history.replaceState(null, '', '/profitability?view=occupancy');
+        window.localStorage.clear();
     });
 
     afterEach(() => {
@@ -243,7 +248,9 @@ describe('OccupancyView', () => {
         mountView();
         await settle();
 
-        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, undefined);
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { months: 3 },
+        });
         expect(query('profitability-occupancy-view')).not.toBeNull();
         const values = Array.from(document.body.querySelectorAll('dd')).map((dd) =>
             clean(dd.textContent)
@@ -692,7 +699,7 @@ describe('OccupancyView', () => {
         expect(all('profitability-occupancy-row')).toHaveLength(1);
     });
 
-    it('moves six months forward, keeps the rows while refetching and writes ?from=', async () => {
+    it('moves by the window length (3 by default), keeps the rows while refetching and writes ?from=', async () => {
         share();
         respond([person()]);
         mountView();
@@ -704,22 +711,15 @@ describe('OccupancyView', () => {
         await settle();
 
         expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
-            params: { from: '2027-09' },
+            params: { from: '2027-06', months: 3 },
         });
-        expect(new URL(window.location.href).searchParams.get('from')).toBe('2027-09');
+        expect(new URL(window.location.href).searchParams.get('from')).toBe('2027-06');
         // Refetch: the previous window stays, the toolbar spinner shows, no loading card
         expect(all('profitability-occupancy-row')).toHaveLength(1);
         expect(query('profitability-occupancy-refreshing')).not.toBeNull();
         expect(query('profitability-occupancy-loading')).toBeNull();
 
-        const next = [
-            '2027-09-01',
-            '2027-10-01',
-            '2027-11-01',
-            '2027-12-01',
-            '2028-01-01',
-            '2028-02-01',
-        ];
+        const next = ['2027-06-01', '2027-07-01', '2027-08-01'];
         resolveNext({
             data: {
                 data: [
@@ -733,8 +733,9 @@ describe('OccupancyView', () => {
                     }),
                 ],
                 meta: {
-                    from: '2027-09',
+                    from: '2027-06',
                     months: next,
+                    window_months: 3,
                     current_month: '2027-03-01',
                     today: '2027-03-15',
                     kpi: {
@@ -749,8 +750,8 @@ describe('OccupancyView', () => {
         await settle();
 
         expect(query('profitability-occupancy-refreshing')).toBeNull();
-        expect(text('profitability-occupancy-window')).toBe('Sep 2027 – Feb 2028');
-        expect(text('profitability-occupancy-kpi-caption')).toBe('Figures for Sep 2027.');
+        expect(text('profitability-occupancy-window')).toBe('Jun – Aug 2027');
+        expect(text('profitability-occupancy-kpi-caption')).toBe('Figures for Jun 2027.');
         expect(all('profitability-occupancy-logged')).toHaveLength(0);
         // Off-window: "This month" goes back to the server's current month
         const thisMonth = query('profitability-occupancy-this-month') as HTMLElement;
@@ -759,7 +760,7 @@ describe('OccupancyView', () => {
         thisMonth.click();
         await settle();
         expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
-            params: { from: '2027-03' },
+            params: { from: '2027-03', months: 3 },
         });
         expect(query('profitability-occupancy-this-month')).toBeNull();
     });
@@ -771,7 +772,7 @@ describe('OccupancyView', () => {
         mountView();
         await settle();
         expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
-            params: { from: '2026-12' },
+            params: { from: '2026-12', months: 3 },
         });
 
         wrapper?.unmount();
@@ -780,6 +781,180 @@ describe('OccupancyView', () => {
         respond([person()]);
         mountView();
         await settle();
-        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, undefined);
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+            params: { months: 3 },
+        });
+    });
+
+    describe('window length', () => {
+        const STORAGE_KEY = 'profitability.occupancy.months';
+
+        function lengthSelect() {
+            return wrapper!.findComponent(Select);
+        }
+
+        async function pickLength(value: string) {
+            lengthSelect().vm.$emit('update:modelValue', value);
+            await settle();
+        }
+
+        it('shows 3 months by default behind a "Months" select with 1, 3, 6 and 12', async () => {
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+
+            expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { months: 3 },
+            });
+            expect(lengthSelect().props('modelValue')).toBe('3');
+            const trigger = query('profitability-occupancy-window-length');
+            expect(trigger?.getAttribute('aria-label')).toBe('Months');
+            expect(query('profitability-occupancy-toolbar')?.contains(trigger as Node)).toBe(true);
+
+            (trigger as HTMLElement).dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+            );
+            await settle();
+            const items = wrapper!.findAllComponents(SelectItem);
+            expect(items.map((item) => item.props('value'))).toEqual(['1', '3', '6', '12']);
+            expect(items.map((item) => clean(item.text()))).toEqual([
+                '1 month',
+                '3 months',
+                '6 months',
+                '12 months',
+            ]);
+        });
+
+        it('re-queries with months=6, remembers the choice and writes ?months=', async () => {
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+
+            await pickLength('6');
+
+            // Same start (the server's month while no ?from= is set), six months
+            expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { months: 6 },
+            });
+            expect(window.localStorage.getItem(STORAGE_KEY)).toBe('6');
+            expect(new URL(window.location.href).searchParams.get('months')).toBe('6');
+            expect(lengthSelect().props('modelValue')).toBe('6');
+        });
+
+        it('ignores a value outside 1, 3, 6 and 12 from the select', async () => {
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+            const calls = axiosGet.mock.calls.length;
+
+            await pickLength('5');
+
+            expect(axiosGet.mock.calls.length).toBe(calls);
+            expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+            expect(lengthSelect().props('modelValue')).toBe('3');
+        });
+
+        it('restores the stored length', async () => {
+            window.localStorage.setItem(STORAGE_KEY, '12');
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+
+            expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { months: 12 },
+            });
+            expect(lengthSelect().props('modelValue')).toBe('12');
+        });
+
+        it.each(['5', '0', 'many', '6.5', ''])(
+            'falls back to 3 for the stored value "%s"',
+            async (stored) => {
+                window.localStorage.setItem(STORAGE_KEY, stored);
+                share();
+                respond([person()]);
+                mountView();
+                await settle();
+
+                expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+                    params: { months: 3 },
+                });
+            }
+        );
+
+        it('falls back to 3 when storage cannot be read', async () => {
+            const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+                throw new Error('blocked');
+            });
+            try {
+                share();
+                respond([person()]);
+                mountView();
+                await settle();
+
+                expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+                    params: { months: 3 },
+                });
+            } finally {
+                getItem.mockRestore();
+            }
+        });
+
+        it('a valid ?months= wins over the stored length; an invalid one is ignored', async () => {
+            window.localStorage.setItem(STORAGE_KEY, '12');
+            window.history.replaceState(null, '', '/profitability?view=occupancy&months=6');
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+            expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { months: 6 },
+            });
+
+            wrapper?.unmount();
+            axiosGet.mockReset();
+            window.history.replaceState(null, '', '/profitability?view=occupancy&months=7');
+            respond([person()]);
+            mountView();
+            await settle();
+            expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { months: 12 },
+            });
+        });
+
+        it('the arrows step by the chosen length', async () => {
+            window.localStorage.setItem(STORAGE_KEY, '6');
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+
+            (query('profitability-occupancy-next') as HTMLElement).click();
+            await settle();
+            expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { from: '2027-09', months: 6 },
+            });
+
+            await pickLength('12');
+            (query('profitability-occupancy-previous') as HTMLElement).click();
+            await settle();
+            expect(axiosGet).toHaveBeenLastCalledWith(`${ORG_URL}/views/occupancy`, {
+                params: { from: '2026-03', months: 12 },
+            });
+        });
+
+        it('lays out one grid column per month the server sent', async () => {
+            share();
+            respond([person()]);
+            mountView();
+            await settle();
+
+            expect(query('profitability-occupancy-table')?.getAttribute('style')).toContain(
+                'repeat(6, minmax(136px, 1fr))'
+            );
+        });
     });
 });
