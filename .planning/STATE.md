@@ -178,3 +178,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 Last session: 2026-12-01T15:45:48.665Z
 Stopped at: Phase 9 complete and deployed (sha-68adc1d); verification human_needed, owner UAT pending
 Resume file: .planning/phases/09-people-assignment-occupancy/09-18-SUMMARY.md
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261203-ftv | Per-person allocation editor in the Occupancy tab (owner request; CI green, image sha-fbf15fc pinned, deploy pending: Dokploy connector unavailable) | 2026-12-03 | fbf15fcd | [261203-ftv-per-person-allocation-editor-in-occupanc](./quick/261203-ftv-per-person-allocation-editor-in-occupanc/) |
