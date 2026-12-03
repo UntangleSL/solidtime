@@ -31,8 +31,12 @@ vi.mock('@/utils/useOrganizationQuery', () => ({
     }),
 }));
 
+vi.mock('@/utils/notification', () => ({
+    useNotificationsStore: () => ({ addNotification: vi.fn() }),
+}));
+
 vi.mock('axios', () => ({
-    default: { get: vi.fn() },
+    default: { get: vi.fn(), put: vi.fn() },
 }));
 
 const axiosGet = vi.mocked(axios.get);
@@ -84,6 +88,11 @@ const labels = {
         empty_body_pm: 'An Admin sets each person’s working week.',
         meter_valuetext: ':assigned of :available assigned, :free',
         meter_no_free: 'no free hours',
+        person: {
+            open_aria: 'Open the assignments of :name',
+            title: ':name: assignments',
+            close: 'Close assignments',
+        },
     },
 };
 
@@ -168,7 +177,11 @@ function mountView() {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     wrapper = mount(OccupancyView, {
         attachTo: document.body,
-        global: { plugins: [[VueQueryPlugin, { queryClient }]] },
+        global: {
+            plugins: [[VueQueryPlugin, { queryClient }]],
+            // NumberField (person editor) reads the number format through an inject (core app.ts)
+            provide: { organization: computed(() => ({ number_format: 'comma-point' })) },
+        },
     });
     return wrapper;
 }
@@ -336,6 +349,73 @@ describe('OccupancyView', () => {
         for (const month of MONTHS.slice(1)) {
             expect(query('profitability-occupancy-logged', cell(row, month))).toBeNull();
         }
+    });
+
+    // Owner request 2026-12-03: a person's name opens the per-person editor; a placeholder's stays text
+    it('opens the person editor from a name with the Occupancy window, never for a placeholder', async () => {
+        share();
+        const occupancy = {
+            data: {
+                data: [
+                    person(),
+                    person({ member_id: 'm-9', name: 'Old Timer', is_placeholder: true }),
+                ],
+                meta: {
+                    from: '2027-03',
+                    months: MONTHS,
+                    current_month: '2027-03-01',
+                    today: '2027-03-15',
+                    kpi: null,
+                },
+            },
+        };
+        const personPayload = {
+            data: {
+                data: {
+                    member_id: 'm-1',
+                    name: 'Ana',
+                    months: {},
+                    projects: [],
+                    other_months: {},
+                    assignable_projects: [],
+                },
+                meta: {
+                    from: '2027-03',
+                    months: MONTHS,
+                    current_month: '2027-03-01',
+                    today: '2027-03-15',
+                },
+            },
+        };
+        axiosGet.mockImplementation((url: string) =>
+            Promise.resolve(url.includes('/people/') ? personPayload : occupancy)
+        );
+        mountView();
+        await settle();
+
+        const buttons = all('profitability-occupancy-open-person');
+        expect(buttons.map((button) => button.getAttribute('data-member-id'))).toEqual(['m-1']);
+        expect(buttons[0]?.getAttribute('aria-label')).toBe('Open the assignments of Ana');
+        expect(buttons[0]?.tagName).toBe('BUTTON');
+        // The placeholder's name is plain text inside its row
+        const placeholderRow = all('profitability-occupancy-row').find(
+            (row) => row.getAttribute('data-member-id') === 'm-9'
+        );
+        expect(placeholderRow?.querySelector('button[data-testid]')).toBeNull();
+        expect(query('profitability-person-assignments-dialog')).toBeNull();
+
+        buttons[0]?.click();
+        await settle();
+
+        expect(axiosGet).toHaveBeenCalledWith(`${ORG_URL}/people/m-1/assignments`, {
+            params: { from: '2027-03' },
+        });
+        expect(query('profitability-person-assignments-dialog')).not.toBeNull();
+        expect(text('profitability-person-assignments-dialog')).toContain('Ana: assignments');
+
+        (query('profitability-person-assignments-close') as HTMLElement).click();
+        await settle();
+        expect(query('profitability-person-assignments-dialog')).toBeNull();
     });
 
     it('shows the Former member badge and the full name as a title for placeholders', async () => {

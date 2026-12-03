@@ -294,6 +294,33 @@ return [
         'empty_body_pm' => 'An Admin sets each person\'s working week. Available hours appear here once it is set.',
         'meter_valuetext' => ':assigned of :available assigned, :free',
         'meter_no_free' => 'no free hours',
+        // The per-person editor opened from a person's name (owner request 2026-12-03)
+        'person' => [
+            'open_aria' => 'Open the assignments of :name',
+            'title' => ':name: assignments',
+            'description' => 'Hours per project and month. Changes are saved together.',
+            'columns' => [
+                'project' => 'Project',
+            ],
+            'rows' => [
+                'total' => 'Total assigned',
+                'available' => 'Available',
+            ],
+            'other_projects' => 'Other projects',
+            'other_projects_tooltip' => 'Hours on projects you do not manage.',
+            'read_only_note' => 'You can change the projects you manage. Other rows are read-only.',
+            'archived' => 'Archived',
+            'add_project' => 'Add project',
+            'search_projects' => 'Search projects',
+            'picker_empty' => 'No more projects to add.',
+            'remove_aria' => 'Remove :project from the assignments of :name',
+            'remove_helper' => 'Removing a project clears this person\'s hours on it from this month on. Past months stay.',
+            'cell_aria' => ':project, :month, assigned hours',
+            'empty_title' => 'No assignments in these months',
+            'empty_body' => 'Add a project to plan this person\'s hours.',
+            'load_error' => 'Couldn\'t load the assignments. Try again.',
+            'close' => 'Close assignments',
+        ],
     ],
 
     // Every member, shared through the workPlanning prop (dashboard card)

@@ -118,6 +118,7 @@ class AuthorizationMatrixTest extends TestCaseWithDatabase
         'App\\Profitability\\Http\\Controllers\\ProjectAllocationsController',
         'App\\Profitability\\Http\\Controllers\\OccupancyViewController',
         'App\\Profitability\\Http\\Controllers\\MyAssignmentsController',
+        'App\\Profitability\\Http\\Controllers\\PersonAllocationsController',
     ];
 
     /**

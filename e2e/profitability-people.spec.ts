@@ -14,7 +14,8 @@ import {
 // and assigns it to a person (PEOP-03); a project manager assigns hours and is blocked above the
 // person's free hours (PEOP-01, PEOP-02, D-04); an employee sees their assignment on the Dashboard and
 // marks days off (PEOP-03, PEOP-06); the project manager and the employee see hours only, never money
-// (PEOP-05, D-09, D-10).
+// (PEOP-05, D-09, D-10); the Owner changes a person's hours from the Occupancy tab through the
+// per-person panel (owner request 2026-12-03).
 //
 // The test users run in UTC, so the date pickers show UTC months; the server decides the current month
 // in Europe/Madrid. Months sent to the server are computed in Europe/Madrid here; the two only differ
@@ -391,4 +392,61 @@ test('the project manager and the employee see no money', async ({ page, ctx, em
             .filter({ hasText: 'Hours only project' })
     ).toBeVisible();
     await expectNoMoney(card);
+});
+
+test("the owner changes a person's hours from the Occupancy tab", async ({
+    page,
+    ctx,
+    employee,
+}) => {
+    // Arrange: the employee works 40 h a week and has 8 h this month on the project
+    const employeeName = await memberName(ctx, employee.memberId);
+    const project = await billableProject(ctx, 'Dedication project', employee.memberId);
+    await setWorkWeek(page, ctx, employee.memberId);
+    await assignHours(page, ctx, project.id, employee.memberId, 8);
+
+    // The Owner opens the Occupancy tab and clicks the employee's name
+    await page.goto(`${PLAYWRIGHT_BASE_URL}/profitability?view=occupancy`);
+    const occupancyRow = page.locator(
+        `[data-testid="profitability-occupancy-row"][data-member-id="${employee.memberId}"]`
+    );
+    await occupancyRow.getByTestId('profitability-occupancy-open-person').click();
+    const dialog = page.getByTestId('profitability-person-assignments-dialog');
+    await expect(dialog).toBeVisible();
+    const projectRow = dialog.locator(
+        `[data-testid="profitability-person-assignments-row"][data-project-id="${project.id}"]`
+    );
+    const cell = projectRow.getByTestId('profitability-person-assignments-cell').first();
+    await expect(cell).toHaveValue(/^8([.,]0+)?$/);
+
+    // More hours than the month holds: the free-hours message and Save disabled (D-04)
+    await cell.fill('999');
+    await cell.press('Tab');
+    const cellError = projectRow.getByTestId('profitability-person-assignments-cell-error');
+    await expect(cellError).toBeVisible();
+    await expect(cellError).toContainText(employeeName);
+    await expect(cellError).toContainText('has only');
+    const save = dialog.getByTestId('profitability-person-assignments-save');
+    await expect(save).toBeDisabled();
+
+    // 12 h fit: one batched save, then the Occupancy row shows the new total
+    await cell.fill('12');
+    await cell.press('Tab');
+    await expect(projectRow.getByTestId('profitability-person-assignments-cell-error')).toHaveCount(
+        0
+    );
+    await expect(save).toBeEnabled();
+    await Promise.all([
+        page.waitForResponse(
+            (response) =>
+                response.url().includes(`/people/${employee.memberId}/assignments`) &&
+                response.request().method() === 'PUT' &&
+                response.status() === 204
+        ),
+        save.click(),
+    ]);
+    await expect(page.getByText('Assignments saved.')).toBeVisible();
+    await dialog.getByTestId('profitability-person-assignments-close').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(occupancyRow).toContainText('12 h');
 });

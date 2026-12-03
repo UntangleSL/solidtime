@@ -288,6 +288,33 @@ return [
         'empty_body_pm' => 'Un administrador define la jornada semanal de cada persona. Las horas disponibles aparecen aquí cuando esté definida.',
         'meter_valuetext' => ':assigned de :available asignadas, :free',
         'meter_no_free' => 'sin horas libres',
+        // El editor por persona que abre el nombre de una persona (petición del propietario 2026-12-03)
+        'person' => [
+            'open_aria' => 'Abrir las asignaciones de :name',
+            'title' => ':name: asignaciones',
+            'description' => 'Horas por proyecto y mes. Los cambios se guardan juntos.',
+            'columns' => [
+                'project' => 'Proyecto',
+            ],
+            'rows' => [
+                'total' => 'Total asignado',
+                'available' => 'Disponible',
+            ],
+            'other_projects' => 'Otros proyectos',
+            'other_projects_tooltip' => 'Horas en proyectos que no gestionas.',
+            'read_only_note' => 'Puedes cambiar los proyectos que gestionas. El resto de filas es de solo lectura.',
+            'archived' => 'Archivado',
+            'add_project' => 'Añadir proyecto',
+            'search_projects' => 'Buscar proyectos',
+            'picker_empty' => 'No hay más proyectos que añadir.',
+            'remove_aria' => 'Quitar :project de las asignaciones de :name',
+            'remove_helper' => 'Quitar un proyecto borra las horas de esta persona en él desde este mes. Los meses pasados se conservan.',
+            'cell_aria' => ':project, :month, horas asignadas',
+            'empty_title' => 'Sin asignaciones en estos meses',
+            'empty_body' => 'Añade un proyecto para planificar las horas de esta persona.',
+            'load_error' => 'No se han podido cargar las asignaciones. Inténtalo de nuevo.',
+            'close' => 'Cerrar asignaciones',
+        ],
     ],
 
     // Todos los miembros, compartido por la prop workPlanning (tarjeta del panel)
