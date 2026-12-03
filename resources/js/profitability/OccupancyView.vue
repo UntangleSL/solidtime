@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import { ChevronLeft, ChevronRight, CircleAlert, OctagonAlert, Search } from '@lucide/vue';
 import Card from '@/Components/Common/Card.vue';
@@ -17,6 +17,7 @@ import {
 import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import AllocationMeter from './AllocationMeter.vue';
+import PersonAssignmentsDialog from './PersonAssignmentsDialog.vue';
 import { formatHours, formatHoursNumber, formatMonth } from './format';
 import {
     readQueryParam,
@@ -40,7 +41,9 @@ import {
 // person's assigned of available hours, a meter, free or over hours and (current and past months)
 // logged hours. Owner, Admin and every project manager: the page lists this tab only when the
 // server's `views` carries `occupancy`, and the endpoint answers 404 to anybody else. Hours only, and
-// never a per-project breakdown (UI-D18). Over capacity is red, always with icon and words (UI-D16).
+// the month cells never break hours down by project (UI-D18). Over capacity is red, always with icon
+// and words (UI-D16). A person's name (not a placeholder's) is a button that opens the per-person
+// editor, PersonAssignmentsDialog (owner request 2026-12-03); the month cells stay plain.
 const profitability = useProfitabilityProps();
 const labels = computed(() => profitability.value.labels ?? null);
 
@@ -287,8 +290,27 @@ function settingsHref(memberId?: string): string {
     return `${url.pathname}${url.search}`;
 }
 
+// The per-person editor (owner request 2026-12-03): one dialog for the selected person; closing it
+// returns focus to the name that opened it.
+const selected = ref<{ memberId: string; name: string } | null>(null);
+let opener: HTMLElement | null = null;
+
+function openPerson(row: OccupancyRow, event: MouseEvent): void {
+    opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    selected.value = { memberId: row.member_id, name: row.name };
+}
+
+function closePerson(): void {
+    selected.value = null;
+    const target = opener;
+    opener = null;
+    void nextTick(() => target?.focus());
+}
+
 const CELL = 'px-4 py-3 border-b border-row-separator min-w-0';
 const HEADER = 'px-4 py-1.5 text-left text-text-tertiary';
+const PERSON_BUTTON =
+    'min-w-0 text-left rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const HEADER_NUMBER = `${HEADER} text-right`;
 const OVER = 'text-red-700 dark:text-red-400';
 const LINK = 'text-accent-500 dark:text-accent-400 hover:underline';
@@ -527,7 +549,27 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                             CELL,
                                             'sticky left-0 z-10 bg-card-background flex items-center gap-2',
                                         ]">
+                                        <button
+                                            v-if="!row.is_placeholder"
+                                            type="button"
+                                            :class="PERSON_BUTTON"
+                                            :aria-label="
+                                                label('occupancy.person.open_aria', {
+                                                    name: row.name,
+                                                })
+                                            "
+                                            data-testid="profitability-occupancy-open-person"
+                                            :data-member-id="row.member_id"
+                                            @click="openPerson(row, $event)">
+                                            <span
+                                                class="block truncate text-base text-text-primary"
+                                                :title="row.name"
+                                                data-testid="profitability-occupancy-name">
+                                                {{ row.name }}
+                                            </span>
+                                        </button>
                                         <span
+                                            v-else
                                             class="truncate text-base text-text-primary"
                                             :title="row.name"
                                             data-testid="profitability-occupancy-name">
@@ -650,5 +692,13 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                 </Card>
             </template>
         </template>
+
+        <PersonAssignmentsDialog
+            v-if="selected"
+            :show="true"
+            :member-id="selected.memberId"
+            :member-name="selected.name"
+            :initial-from="meta?.from ?? from"
+            @close="closePerson()" />
     </div>
 </template>
