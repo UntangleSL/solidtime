@@ -183,4 +183,5 @@ Resume file: .planning/phases/09-people-assignment-occupancy/09-18-SUMMARY.md
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
+| 261203-jh7 | Occupancy window selectable 1/3/6/12 months, default 3 (deployed sha-6594c81) | 2026-12-03 | 6594c812 | [261203-jh7-occupancy-window-length-selectable](./quick/261203-jh7-occupancy-window-length-selectable/) |
 | 261203-ftv | Per-person allocation editor in the Occupancy tab (owner request; CI green, deployed sha-fbf15fc 2026-12-03, containers healthy) | 2026-12-03 | fbf15fcd | [261203-ftv-per-person-allocation-editor-in-occupanc](./quick/261203-ftv-per-person-allocation-editor-in-occupanc/) |
