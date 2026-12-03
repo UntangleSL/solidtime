@@ -4,8 +4,9 @@ import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import { useProfitabilityProps } from './labels';
 
-// Client of the Occupancy tab (09-10, GET {organization_url}/views/occupancy?from=YYYY-MM): six
-// months per person with available, assigned and logged hours, plus first-month KPIs. Owner, Admin
+// Client of the Occupancy tab (09-10, GET {organization_url}/views/occupancy?from=YYYY-MM&months=N):
+// N months (1, 3, 6 or 12, default 3, owner request 2026-12-03) per person with available, assigned
+// and logged hours, plus first-month KPIs. Owner, Admin
 // and every project manager (D-09); everybody else gets a 404 and the page never lists the tab.
 // Hours only: the payload has no money key and no project list (UI-D18). Web-group route (session +
 // XSRF) through the global axios, never the generated API client.
@@ -18,6 +19,44 @@ export interface OccupancyMonth {
     assigned_seconds: number;
     /** Null after the server's current month (future months have no logged line). */
     logged_seconds: number | null;
+}
+
+/** The window lengths the viewer can pick, in months (the server whitelists the same values). */
+export const OCCUPANCY_WINDOW_LENGTHS = [1, 3, 6, 12] as const;
+
+export type OccupancyWindowLength = (typeof OCCUPANCY_WINDOW_LENGTHS)[number];
+
+export const DEFAULT_OCCUPANCY_WINDOW_LENGTH: OccupancyWindowLength = 3;
+
+/** localStorage key of the viewer's window length. */
+export const OCCUPANCY_WINDOW_STORAGE_KEY = 'profitability.occupancy.months';
+
+/** Whether `value` (a number or its decimal text, as in `?months=` or storage) is 1, 3, 6 or 12. */
+export function parseWindowLength(value: unknown): OccupancyWindowLength | null {
+    const text = typeof value === 'number' ? String(value) : value;
+    if (typeof text !== 'string' || !/^[1-9]\d?$/.test(text)) return null;
+    const length = Number(text);
+    return (OCCUPANCY_WINDOW_LENGTHS as readonly number[]).includes(length)
+        ? (length as OccupancyWindowLength)
+        : null;
+}
+
+/** The stored window length, or null when storage is unavailable or holds anything else. */
+export function readStoredWindowLength(): OccupancyWindowLength | null {
+    try {
+        return parseWindowLength(window.localStorage.getItem(OCCUPANCY_WINDOW_STORAGE_KEY));
+    } catch {
+        return null;
+    }
+}
+
+/** Remembers the viewer's window length; a blocked or full storage is ignored. */
+export function storeWindowLength(length: OccupancyWindowLength): void {
+    try {
+        window.localStorage.setItem(OCCUPANCY_WINDOW_STORAGE_KEY, String(length));
+    } catch {
+        // Private mode or quota: the choice still holds for this page and in ?months=.
+    }
 }
 
 export interface OccupancyRow {
@@ -37,8 +76,10 @@ export interface OccupancyKpi {
 export interface OccupancyMeta {
     /** `YYYY-MM` of the first visible month. */
     from: string | null;
-    /** The six visible months, `YYYY-MM-01`. */
+    /** The visible months, `YYYY-MM-01`. */
     months: string[];
+    /** How many months the server built (1, 3, 6 or 12); null when absent. */
+    window_months: number | null;
     /** The server's current month (`YYYY-MM-01`); "now" never comes from the browser clock. */
     current_month: string | null;
     today: string | null;
@@ -120,6 +161,7 @@ export function parseOccupancy(value: unknown): Occupancy | null {
             months: Array.isArray(meta.months)
                 ? meta.months.filter((month): month is string => isString(month))
                 : [],
+            window_months: nullableNumber(meta.window_months),
             current_month: isString(meta.current_month) ? meta.current_month : null,
             today: isString(meta.today) ? meta.today : null,
             kpi: parseKpi(meta.kpi),
@@ -127,14 +169,22 @@ export function parseOccupancy(value: unknown): Occupancy | null {
     };
 }
 
+/** The query string of one window: `months` always, `from` only when set (else the server's month). */
+export function occupancyParams(
+    from: string | null,
+    months: OccupancyWindowLength
+): { from?: string; months: OccupancyWindowLength } {
+    return from === null ? { months } : { from, months };
+}
+
 export async function fetchOccupancy(
     organizationUrl: string,
-    from: string | null
+    from: string | null,
+    months: OccupancyWindowLength = DEFAULT_OCCUPANCY_WINDOW_LENGTH
 ): Promise<Occupancy> {
-    const response = await axios.get(
-        `${organizationUrl}/views/occupancy`,
-        from === null ? undefined : { params: { from } }
-    );
+    const response = await axios.get(`${organizationUrl}/views/occupancy`, {
+        params: occupancyParams(from, months),
+    });
     const view = parseOccupancy(response.data);
     if (view === null) {
         throw new Error('Malformed occupancy view');
@@ -143,11 +193,14 @@ export async function fetchOccupancy(
 }
 
 /**
- * The Occupancy view for one window (key `['profitability', orgId, 'occupancy', from]`; `from` null
- * lets the server start at its current month). The previous window stays on screen while the next one
- * loads (refetch state). Disabled until the shared prop carries the organization URL.
+ * The Occupancy view for one window (key `['profitability', orgId, 'occupancy', from, months]`; `from`
+ * null lets the server start at its current month). The previous window stays on screen while the
+ * next one loads (refetch state). Disabled until the shared prop carries the organization URL.
  */
-export function useOccupancyQuery(from: MaybeRefOrGetter<string | null>) {
+export function useOccupancyQuery(
+    from: MaybeRefOrGetter<string | null>,
+    months: MaybeRefOrGetter<OccupancyWindowLength> = DEFAULT_OCCUPANCY_WINDOW_LENGTH
+) {
     const profitability = useProfitabilityProps();
     const organizationUrl = computed(() => profitability.value.organization_url ?? null);
     return useQuery({
@@ -156,8 +209,10 @@ export function useOccupancyQuery(from: MaybeRefOrGetter<string | null>) {
             getCurrentOrganizationId() ?? null,
             'occupancy',
             toValue(from),
+            toValue(months),
         ]),
-        queryFn: () => fetchOccupancy(organizationUrl.value as string, toValue(from)),
+        queryFn: () =>
+            fetchOccupancy(organizationUrl.value as string, toValue(from), toValue(months)),
         enabled: computed(() => organizationUrl.value !== null),
         placeholderData: keepPreviousData,
         retry: 1,

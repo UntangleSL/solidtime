@@ -9,6 +9,13 @@ import { Badge, Button, TextInput } from '@/packages/ui/src';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/packages/ui/src/select';
+import {
     Tooltip,
     TooltipContent,
     TooltipProvider,
@@ -26,19 +33,25 @@ import {
     useProfitabilityProps,
     useViewToolbarTarget,
 } from './labels';
-import { isCurrentMonth, monthKey, shiftWindow, WINDOW_SIZE, windowLabel } from './monthWindow';
+import { isCurrentMonth, monthKey, shiftWindow, windowLabel } from './monthWindow';
 import {
     cellStatus,
+    DEFAULT_OCCUPANCY_WINDOW_LENGTH,
+    OCCUPANCY_WINDOW_LENGTHS,
+    parseWindowLength,
+    readStoredWindowLength,
     sortRows,
+    storeWindowLength,
     useOccupancyQuery,
+    type OccupancyWindowLength,
     type CellStatus,
     type OccupancyMonth,
     type OccupancyRow,
     type OccupancySort,
 } from './occupancyApi';
 
-// The Occupancy tab of the Profitability page (PEOP-05, D-09, UI-SPEC Surface 2): for six months, each
-// person's assigned of available hours, a meter, free or over hours and (current and past months)
+// The Occupancy tab of the Profitability page (PEOP-05, D-09, UI-SPEC Surface 2): for the months the
+// viewer picks (1, 3, 6 or 12, default 3, owner request 2026-12-03), each person's assigned of available hours, a meter, free or over hours and (current and past months)
 // logged hours. Owner, Admin and every project manager: the page lists this tab only when the
 // server's `views` carries `occupancy`, and the endpoint answers 404 to anybody else. Hours only, and
 // the month cells never break hours down by project (UI-D18). Over capacity is red, always with icon
@@ -72,7 +85,37 @@ function initialFrom(): string | null {
 
 const from = ref<string | null>(initialFrom());
 
-const { data, isError, isFetching, refetch } = useOccupancyQuery(from);
+// Window length: ?months= first (a shared link), then the viewer's last choice in localStorage, else 3.
+// A choice is remembered per browser and mirrored to ?months= (replaceState).
+function initialWindowLength(): OccupancyWindowLength {
+    return (
+        parseWindowLength(readQueryParam('months')) ??
+        readStoredWindowLength() ??
+        DEFAULT_OCCUPANCY_WINDOW_LENGTH
+    );
+}
+
+const windowLength = ref<OccupancyWindowLength>(initialWindowLength());
+
+const windowLengthOptions = computed(() =>
+    OCCUPANCY_WINDOW_LENGTHS.map((length) => ({
+        value: String(length),
+        text:
+            length === 1
+                ? label('occupancy.window_length_option_one')
+                : label('occupancy.window_length_option', { count: length }),
+    }))
+);
+
+function selectWindowLength(value: unknown): void {
+    const length = parseWindowLength(value);
+    if (length === null || length === windowLength.value) return;
+    windowLength.value = length;
+    storeWindowLength(length);
+    replaceQueryParam('months', String(length));
+}
+
+const { data, isError, isFetching, refetch } = useOccupancyQuery(from, windowLength);
 
 const hasData = computed(() => data.value !== undefined);
 const rows = computed<OccupancyRow[]>(() => data.value?.data ?? []);
@@ -89,7 +132,7 @@ function setFrom(value: string | null): void {
 function moveWindow(direction: -1 | 1): void {
     const start = meta.value?.from ?? from.value;
     if (start === null) return;
-    setFrom(shiftWindow(start, direction * WINDOW_SIZE));
+    setFrom(shiftWindow(start, direction * windowLength.value));
 }
 
 const offWindow = computed(() => {
@@ -125,7 +168,7 @@ const kpiCaption = computed(() => {
         : label('occupancy.kpi_caption', { month: formatMonth(first) });
 });
 
-/** The row's figures for one visible month (the server sends all six; a gap reads as no week). */
+/** The row's figures for one visible month (the server sends every month; a gap reads as no week). */
 function cellOf(row: OccupancyRow, month: string): OccupancyMonth {
     return (
         row.months.find((cell) => monthKey(cell.month) === monthKey(month)) ?? {
@@ -282,6 +325,7 @@ function settingsHref(memberId?: string): string {
     const url = new URL(window.location.href);
     url.searchParams.set('view', 'settings');
     url.searchParams.delete('from');
+    url.searchParams.delete('months');
     if (memberId) {
         url.searchParams.set('member', memberId);
     } else {
@@ -317,7 +361,10 @@ const LINK = 'text-accent-500 dark:text-accent-400 hover:underline';
 const SORT_BUTTON =
     'rounded-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-const gridTemplate = `grid-template-columns: minmax(200px, 2fr) repeat(${WINDOW_SIZE}, minmax(136px, 1fr));`;
+const gridTemplate = computed(
+    () =>
+        `grid-template-columns: minmax(200px, 2fr) repeat(${months.value.length || windowLength.value}, minmax(136px, 1fr));`
+);
 
 const toolbarTarget = useViewToolbarTarget();
 const teleportTo = computed(() => toolbarTarget?.value ?? null);
@@ -331,6 +378,25 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                     v-if="refreshing"
                     class="h-4 w-4 m-0"
                     data-testid="profitability-occupancy-refreshing" />
+                <Select
+                    :model-value="String(windowLength)"
+                    @update:model-value="selectWindowLength">
+                    <SelectTrigger
+                        class="h-8 w-32"
+                        :aria-label="label('occupancy.window_length')"
+                        data-testid="profitability-occupancy-window-length">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem
+                            v-for="option in windowLengthOptions"
+                            :key="option.value"
+                            :value="option.value"
+                            :data-testid="`profitability-occupancy-window-length-${option.value}`">
+                            {{ option.text }}
+                        </SelectItem>
+                    </SelectContent>
+                </Select>
                 <Button
                     variant="ghost"
                     size="icon"

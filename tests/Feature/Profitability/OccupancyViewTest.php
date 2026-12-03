@@ -91,11 +91,14 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $this->actingAs($user);
     }
 
-    private function getOccupancy(Organization $organization, ?string $from = null): TestResponse
+    private function getOccupancy(Organization $organization, ?string $from = null, int|string|null $months = null): TestResponse
     {
         $parameters = ['organization' => $organization->getKey()];
         if ($from !== null) {
             $parameters['from'] = $from;
+        }
+        if ($months !== null) {
+            $parameters['months'] = $months;
         }
 
         return $this->getJson(route('profitability.views.occupancy', $parameters, false));
@@ -259,7 +262,7 @@ class OccupancyViewTest extends TestCaseWithDatabase
         }
     }
 
-    public function test_owner_reads_six_months_of_available_assigned_and_logged(): void
+    public function test_owner_reads_three_months_of_available_assigned_and_logged_by_default(): void
     {
         // Arrange
         $data = $this->createUserWithRole(Role::Owner);
@@ -280,13 +283,14 @@ class OccupancyViewTest extends TestCaseWithDatabase
         // Assert
         $response->assertOk();
         $response->assertJsonPath('meta.from', '2027-03');
-        $response->assertJsonPath('meta.months', ['2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01', '2027-08-01']);
+        $response->assertJsonPath('meta.months', ['2027-03-01', '2027-04-01', '2027-05-01']);
+        $response->assertJsonPath('meta.window_months', 3);
         $response->assertJsonPath('meta.current_month', '2027-03-01');
         $response->assertJsonPath('meta.today', '2027-03-10');
         $person = $this->personOf($response, $data->member->getKey());
         $this->assertSame(['member_id', 'name', 'is_placeholder', 'months'], array_keys($person));
         $this->assertFalse($person['is_placeholder']);
-        $this->assertCount(6, $person['months']);
+        $this->assertCount(3, $person['months']);
         $march = $this->monthOf($response, $data->member->getKey(), '2027-03-01');
         // 23 weekdays x 8 h minus the holiday = 176 h
         $this->assertSame([
@@ -378,8 +382,8 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $this->entry($data->member, $project, '2027-03-02 08:00:00', 2 * self::HOUR);
         $this->actAs($data->user);
 
-        // Act: February to July 2027, today is 10 March
-        $response = $this->getOccupancy($data->organization, '2027-02');
+        // Act: February to July 2027 (six months), today is 10 March
+        $response = $this->getOccupancy($data->organization, '2027-02', 6);
 
         // Assert: past and current months carry a number (0 when nothing was logged), later months null
         $response->assertOk();
@@ -468,13 +472,13 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $idle = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
         $this->allocate($withAllocation, $project, '2027-06-01', 10);
         $this->entry($withTime, $project, '2027-03-02 08:00:00', 3 * self::HOUR);
-        // February is before the window (March to August)
+        // February is before the window (March to August, six months)
         $this->allocate($outsideWindow, $project, '2027-02-01', 10);
         $this->entry($outsideWindow, $project, '2027-02-15 08:00:00', 3 * self::HOUR);
         $this->actAs($data->user);
 
         // Act
-        $response = $this->getOccupancy($data->organization);
+        $response = $this->getOccupancy($data->organization, null, 6);
 
         // Assert
         $response->assertOk();
@@ -565,11 +569,98 @@ class OccupancyViewTest extends TestCaseWithDatabase
         }
 
         // Act + Assert: a valid month, crossing the year boundary
-        $response = $this->getOccupancy($data->organization, '2027-10');
+        $response = $this->getOccupancy($data->organization, '2027-10', 6);
         $response->assertOk();
         $response->assertJsonPath('meta.from', '2027-10');
         $response->assertJsonPath('meta.months', ['2027-10-01', '2027-11-01', '2027-12-01', '2028-01-01', '2028-02-01', '2028-03-01']);
         $response->assertJsonPath('meta.current_month', '2027-03-01');
+    }
+
+    public function test_months_twelve_returns_twelve_months_with_kpis_of_the_first(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->allocate($data->member, $project, '2027-03-01', 20);
+        $this->allocate($data->member, $project, '2028-02-01', 30);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, null, 12);
+
+        // Assert
+        $response->assertOk();
+        $response->assertJsonPath('meta.window_months', 12);
+        $response->assertJsonPath('meta.months', [
+            '2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01', '2027-08-01',
+            '2027-09-01', '2027-10-01', '2027-11-01', '2027-12-01', '2028-01-01', '2028-02-01',
+        ]);
+        $this->assertCount(12, $this->personOf($response, $data->member->getKey())['months']);
+        $this->assertSame(30 * self::HOUR, $this->monthOf($response, $data->member->getKey(), '2028-02-01')['assigned_seconds']);
+        // The KPIs stay on the first month
+        $response->assertJsonPath('meta.kpi.assigned_seconds', 20 * self::HOUR);
+    }
+
+    public function test_months_one_and_six_return_that_many_months(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->actAs($data->user);
+
+        // Act + Assert
+        $one = $this->getOccupancy($data->organization, '2027-05', 1);
+        $one->assertOk();
+        $one->assertJsonPath('meta.months', ['2027-05-01']);
+        $one->assertJsonPath('meta.window_months', 1);
+        $six = $this->getOccupancy($data->organization, null, 6);
+        $six->assertOk();
+        $six->assertJsonPath('meta.months', ['2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01', '2027-08-01']);
+        $six->assertJsonPath('meta.window_months', 6);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function invalidMonths(): array
+    {
+        return [
+            'five' => ['5'],
+            'zero' => ['0'],
+            'twenty-four' => ['24'],
+            'negative' => ['-3'],
+            'decimal' => ['6.5'],
+            'text' => ['many'],
+        ];
+    }
+
+    #[DataProvider('invalidMonths')]
+    public function test_months_outside_the_whitelist_is_422(string $months): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, null, $months);
+
+        // Assert
+        $response->assertUnprocessable();
+        $response->assertJsonValidationErrors(['months']);
+        $this->assertArrayNotHasKey('data', $response->json());
+    }
+
+    public function test_months_is_checked_after_access_so_outsiders_get_404(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, null, '5');
+
+        // Assert
+        $response->assertNotFound();
     }
 
     public function test_payload_has_no_money_key_and_no_project_name(): void
