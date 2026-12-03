@@ -183,4 +183,4 @@ Resume file: .planning/phases/09-people-assignment-occupancy/09-18-SUMMARY.md
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
-| 261203-ftv | Per-person allocation editor in the Occupancy tab (owner request; CI green, image sha-fbf15fc pinned, deploy pending: Dokploy connector unavailable) | 2026-12-03 | fbf15fcd | [261203-ftv-per-person-allocation-editor-in-occupanc](./quick/261203-ftv-per-person-allocation-editor-in-occupanc/) |
+| 261203-ftv | Per-person allocation editor in the Occupancy tab (owner request; CI green, deployed sha-fbf15fc 2026-12-03, containers healthy) | 2026-12-03 | fbf15fcd | [261203-ftv-per-person-allocation-editor-in-occupanc](./quick/261203-ftv-per-person-allocation-editor-in-occupanc/) |
