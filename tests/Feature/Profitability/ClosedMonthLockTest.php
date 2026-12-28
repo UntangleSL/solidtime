@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Profitability;
 
 use App\Enums\Role;
+use App\Models\Client;
 use App\Models\Member;
 use App\Models\Organization;
 use App\Models\Project;
@@ -1038,13 +1039,15 @@ class ClosedMonthLockTest extends TestCaseWithDatabase
         $this->assertSame('2027-01-31 21:00:00', TimeEntry::query()->findOrFail($entry->getKey())->end?->format('Y-m-d H:i:s'));
     }
 
-    public function test_the_description_and_project_can_travel_with_the_stop_of_a_timer(): void
+    public function test_the_description_the_project_and_the_rest_can_travel_with_the_own_stop_of_a_timer(): void
     {
         // Arrange
         Carbon::setTestNow('2027-03-03 10:00:00');
         $data = $this->createUserWithRole(Role::Employee);
         $this->closingSettings($data->organization);
         $target = $this->publicProject($data->organization);
+        $task = Task::factory()->forOrganization($data->organization)->forProject($target)->create();
+        $tag = Tag::factory()->forOrganization($data->organization)->create();
         $entry = $this->januaryTimer($data->member);
         Passport::actingAs($data->user);
 
@@ -1054,11 +1057,181 @@ class ClosedMonthLockTest extends TestCaseWithDatabase
             'end' => '2027-01-31T21:00:00Z',
             'description' => 'Done',
             'project_id' => $target->getKey(),
+            'task_id' => $task->getKey(),
+            'tags' => [$tag->getKey()],
+            'billable' => true,
         ]);
 
         // Assert
         $response->assertStatus(200);
-        $this->assertDatabaseHas(TimeEntry::class, ['id' => $entry->getKey(), 'description' => 'Done', 'project_id' => $target->getKey()]);
+        $this->assertDatabaseHas(TimeEntry::class, [
+            'id' => $entry->getKey(),
+            'description' => 'Done',
+            'project_id' => $target->getKey(),
+            'task_id' => $task->getKey(),
+            'billable' => true,
+        ]);
+        $this->assertSame([$tag->getKey()], TimeEntry::query()->findOrFail($entry->getKey())->tags);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function lockedNows(): array
+    {
+        return [
+            'review' => [self::IN_REVIEW],
+            'final' => ['2027-03-03 10:00:00'],
+        ];
+    }
+
+    #[DataProvider('lockedNows')]
+    public function test_a_core_manager_can_stop_the_timer_of_another_person(string $now): void
+    {
+        // Arrange: a billable timer with a project, a task and a tag, whose rate and client are now others
+        Carbon::setTestNow($now);
+        $data = $this->createUserWithRole(Role::Manager);
+        $this->closingSettings($data->organization);
+        $colleague = $this->memberOf($data->organization, Role::Employee);
+        $client = Client::factory()->forOrganization($data->organization)->create();
+        $project = Project::factory()->forOrganization($data->organization)->forClient($client)->isPublic()
+            ->create(['is_billable' => true, 'billable_rate' => 9000]);
+        $task = Task::factory()->forOrganization($data->organization)->forProject($project)->create();
+        $tag = Tag::factory()->forOrganization($data->organization)->create();
+        $entry = $this->workEntry($colleague->member, $project, '2027-01-31 20:00:00', self::HOUR, [
+            'end' => null,
+            'description' => 'Workshop',
+            'billable' => true,
+            'billable_rate' => 5000,
+            'client_id' => null,
+            'task_id' => $task->getKey(),
+            'tags' => [$tag->getKey()],
+        ]);
+        Passport::actingAs($data->user);
+
+        // Act: the edit dialog of the web app sends every field again
+        $response = $this->updateEntry($data->organization, $entry, [
+            'id' => $entry->getKey(),
+            'member_id' => $colleague->member->getKey(),
+            'user_id' => $colleague->user->getKey(),
+            'organization_id' => $data->organization->getKey(),
+            'start' => '2027-01-31T20:00:00Z',
+            'end' => '2027-01-31T21:00:00Z',
+            'duration' => null,
+            'description' => 'Workshop',
+            'project_id' => $project->getKey(),
+            'task_id' => $task->getKey(),
+            'tags' => [$tag->getKey()],
+            'billable' => true,
+            'type' => 'work',
+        ]);
+
+        // Assert
+        $response->assertStatus(200);
+        $stored = TimeEntry::query()->findOrFail($entry->getKey());
+        $this->assertSame('2027-01-31 21:00:00', $stored->end?->format('Y-m-d H:i:s'));
+        $this->assertSame($project->getKey(), $stored->project_id);
+        $this->assertSame($client->getKey(), $stored->client_id);
+        $this->assertSame($colleague->member->getKey(), $stored->member_id);
+    }
+
+    #[DataProvider('lockedNows')]
+    public function test_nothing_else_changes_with_the_stop_of_another_persons_timer(string $now): void
+    {
+        // Arrange
+        Carbon::setTestNow($now);
+        $data = $this->createUserWithRole(Role::Manager);
+        $this->closingSettings($data->organization);
+        $colleague = $this->memberOf($data->organization, Role::Employee);
+        $target = $this->publicProject($data->organization);
+        $tag = Tag::factory()->forOrganization($data->organization)->create();
+        $entry = $this->januaryTimer($colleague->member);
+        $before = $this->row($entry);
+        Passport::actingAs($data->user);
+
+        foreach ([
+            ['project_id' => $target->getKey()],
+            ['description' => 'Changed'],
+            ['tags' => [$tag->getKey()]],
+            ['billable' => true],
+        ] as $change) {
+            // Act
+            $response = $this->updateEntry($data->organization, $entry, ['end' => '2027-01-31T21:00:00Z', ...$change]);
+
+            // Assert
+            $this->assertRefused($response, $now === self::IN_REVIEW ? self::OTHER_PERSON_MESSAGE : self::FINAL_MESSAGE);
+            $this->assertSame($before, $this->row($entry));
+        }
+    }
+
+    public function test_in_an_open_month_a_core_manager_stops_and_edits_the_timer_of_another_person(): void
+    {
+        // Arrange
+        Carbon::setTestNow('2027-02-03 10:00:00');
+        $data = $this->createUserWithRole(Role::Manager);
+        $this->closingSettings($data->organization);
+        $colleague = $this->memberOf($data->organization, Role::Employee);
+        $absence = $this->absenceProject($data->organization);
+        $entry = $this->januaryTimer($colleague->member);
+        Passport::actingAs($data->user);
+
+        // Act
+        $response = $this->updateEntry($data->organization, $entry, [
+            'end' => '2027-01-31T21:00:00Z',
+            'description' => 'Changed',
+            'project_id' => $absence->getKey(),
+        ]);
+
+        // Assert
+        $response->assertStatus(200);
+        $this->assertDatabaseHas(TimeEntry::class, ['id' => $entry->getKey(), 'description' => 'Changed', 'project_id' => $absence->getKey()]);
+    }
+
+    public function test_an_absence_project_can_not_travel_with_the_stop_of_a_timer(): void
+    {
+        // Arrange: public, so an employee may choose it
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $absence = $this->absenceProject($data->organization);
+        $absence->is_public = true;
+        $absence->save();
+        $timer = $this->januaryTimer($data->member);
+        $before = $this->row($timer);
+        Passport::actingAs($data->user);
+
+        // Act
+        $response = $this->updateEntry($data->organization, $timer, [
+            'end' => '2027-01-31T21:00:00Z',
+            'project_id' => $absence->getKey(),
+        ]);
+
+        // Assert
+        $this->assertRefused($response, self::ABSENCE_MESSAGE);
+        $this->assertSame($before, $this->row($timer));
+    }
+
+    public function test_a_timer_that_already_runs_on_an_absence_project_can_be_stopped(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $absence = $this->absenceProject($data->organization);
+        $absence->is_public = true;
+        $absence->save();
+        $timer = $this->workEntry($data->member, $absence, '2027-01-31 20:00:00', self::HOUR, ['end' => null]);
+        Passport::actingAs($data->user);
+
+        // Act: the project is sent again, and the description changes
+        $response = $this->updateEntry($data->organization, $timer, [
+            'end' => '2027-01-31T21:00:00Z',
+            'project_id' => $absence->getKey(),
+            'description' => 'Done',
+        ]);
+
+        // Assert
+        $response->assertStatus(200);
+        $this->assertDatabaseHas(TimeEntry::class, ['id' => $timer->getKey(), 'description' => 'Done', 'project_id' => $absence->getKey()]);
+        $this->assertNotNull(TimeEntry::query()->findOrFail($timer->getKey())->end);
     }
 
     public function test_stopping_a_timer_does_not_allow_moving_its_start(): void

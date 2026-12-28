@@ -36,7 +36,9 @@ use Illuminate\Support\Facades\Auth;
  *    or the month it enters is locked.
  *
  * What it still allows:
- *  - stopping a running timer, in every state (O-05);
+ *  - stopping a running timer, in every state (O-05). With their own stop people may also set the
+ *    description, tags, billable flag, a work project and its task, but not an absence project; with the
+ *    stop of somebody else's timer nothing but the end changes (P-04);
  *  - in Closed and Review, the member moving the own entry to another project, with the task and the
  *    billable flag that follow it (O-04, P-03): never to no project, never to or from an absence project,
  *    which would change the person's total;
@@ -106,7 +108,12 @@ class ClosedMonthGuard
         }
 
         $changed = $this->changedAttributes($entry);
-        if ($changed === [] || $this->isStop($entry, $changed)) {
+        if ($changed === []) {
+            return;
+        }
+        if ($this->isStop($entry, $changed)) {
+            $this->assertNothingElseWithStop($entry, $changed, $user);
+
             return;
         }
 
@@ -253,6 +260,32 @@ class ClosedMonthGuard
         return $entry->getRawOriginal('end') === null
             && $entry->getAttribute('end') !== null
             && array_intersect($changed, self::FIXED_WHEN_STOPPING) === [];
+    }
+
+    /**
+     * What may travel with the stop of a timer in closed time. The end alone always may.
+     *
+     * @param  list<string>  $changed
+     *
+     * @throws ClosedMonthException
+     */
+    private function assertNothingElseWithStop(TimeEntry $entry, array $changed, User $user): void
+    {
+        if ($changed === ['end']) {
+            return;
+        }
+        // A stop changes neither the start nor the person, so there is one place to judge
+        $lock = $this->firstLock($user, [$this->storedPlace($entry)]);
+        if ($lock === null) {
+            return;
+        }
+        if (! $lock['own']) {
+            throw $this->refusal($lock);
+        }
+        if (in_array('project_id', $changed, true)
+            && in_array($entry->project_id, $this->loggedHours->absenceProjectIds($lock['organization']), true)) {
+            throw new ClosedMonthException('absence_project', $lock['month']);
+        }
     }
 
     /**
