@@ -12,7 +12,7 @@ use Tests\TestCase;
 
 /**
  * Available hours from dated working weeks (D-13, A9): weekly / 5 per Monday to Friday, the row in force
- * that day, rounded once. Proven without a database.
+ * that day, rounded once; and the count of the days worked (D-01). Proven without a database.
  */
 #[CoversClass(AvailableHoursCalculator::class)]
 class AvailableHoursCalculatorTest extends TestCase
@@ -152,5 +152,46 @@ class AvailableHoursCalculatorTest extends TestCase
         // Assert
         $this->assertSame(40 * self::HOUR, $seconds);
         $this->assertNull($withoutWeek);
+    }
+
+    /**
+     * @return array<string, array{0: list<array{0: string, 1: int}>, 1: string, 2: string, 3: list<string>, 4: int|null}>
+     */
+    public static function workingDayCases(): array
+    {
+        $fullTime = [['2027-03-01', 40 * self::HOUR]];
+
+        return [
+            'March 2027' => [$fullTime, '2027-03-01', '2027-03-31', [], 23],
+            'minus the holiday on the 19th' => [$fullTime, '2027-03-01', '2027-03-31', ['2027-03-19'], 22],
+            'an absent weekend day is not taken off twice' => [$fullTime, '2027-03-01', '2027-03-07', ['2027-03-06'], 5],
+            'first week mid-month' => [[['2027-03-15', 40 * self::HOUR]], '2027-03-01', '2027-03-31', [], 13],
+            'a week of 0 h has no working days' => [[['2027-03-01', 0]], '2027-03-01', '2027-03-31', [], 0],
+            'days of a 0 h week are left out' => [
+                [['2027-03-01', 40 * self::HOUR], ['2027-03-15', 0]], '2027-03-01', '2027-03-31', [], 10,
+            ],
+            'a part-time week counts every weekday' => [[['2027-03-01', 20 * self::HOUR]], '2027-03-01', '2027-03-07', [], 5],
+            'no row on or before the range end' => [[['2027-04-01', 40 * self::HOUR]], '2027-03-01', '2027-03-31', [], null],
+            'no rows at all' => [[], '2027-03-01', '2027-03-31', [], null],
+        ];
+    }
+
+    /**
+     * @param  list<array{0: string, 1: int}>  $rows
+     * @param  list<string>  $absent
+     */
+    #[DataProvider('workingDayCases')]
+    public function test_working_days(array $rows, string $from, string $to, array $absent, ?int $expected): void
+    {
+        // Act
+        $days = AvailableHoursCalculator::workingDays(
+            self::weeks($rows),
+            CarbonImmutable::parse($from, 'Europe/Madrid'),
+            CarbonImmutable::parse($to, 'Europe/Madrid'),
+            array_fill_keys($absent, true),
+        );
+
+        // Assert
+        $this->assertSame($expected, $days);
     }
 }

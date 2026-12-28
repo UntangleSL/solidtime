@@ -13,8 +13,8 @@ use InvalidArgumentException;
 
 /**
  * The one availability pipeline of the profitability module (D-07, D-08, D-12): every figure of available
- * hours (People view chargeability, Occupancy, the allocation check, the dashboard) comes from here, so
- * the tabs can never disagree.
+ * hours (People view chargeability, Occupancy, the allocation check, the dashboard, "My assignments" and
+ * the month closing) comes from here, so the tabs can never disagree.
  *
  *   gross     = AvailableHoursCalculator over the range (dated working week, Monday to Friday)
  *   available = the same with the absent dates of AbsenceResolver skipped (holidays of the person's
@@ -102,6 +102,63 @@ class AvailabilityService
                 $absent = AbsenceResolver::absentDates($inputs['holidays'], $inputs['days_off'], $inputs['works'], $inputs['extra'], $key, $to->format('Y-m-d'));
                 $result[$memberId][$key] = AvailableHoursCalculator::availableSeconds($weeks, $from, $to, $absent);
             }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The working time of today's month per member, whole and so far (D-01, O-06). Elapsed runs from the
+     * 1st to yesterday, today never counts; working_days_left are the working days after today. All of it
+     * counts the person's own working days: no weekends, holidays or days off, and no days of a working
+     * week of 0 h. One work-week query and one absence load for all members.
+     *
+     * Without a working week in the month the two seconds are null and the counts 0 (D-12).
+     *
+     * @param  list<string>  $memberIds
+     * @param  CarbonImmutable  $today  the local date
+     * @return array<string, array{available_seconds: int|null, elapsed_seconds: int|null, working_days: int, elapsed_working_days: int, working_days_left: int}> every requested member is present
+     */
+    public function monthProgress(Organization $organization, array $memberIds, CarbonImmutable $today): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $day = $this->date($today->format('Y-m-d'));
+        $from = $day->startOfMonth();
+        $to = $day->endOfMonth()->startOfDay();
+        $workWeeks = $this->workWeeks($organization, $memberIds);
+        $absence = $this->loader->forMembers($organization->getKey(), $memberIds, $from, $to);
+
+        $result = [];
+        foreach ($memberIds as $memberId) {
+            $weeks = $workWeeks[$memberId] ?? [];
+            $inputs = $absence[$memberId] ?? ['holidays' => [], 'days_off' => [], 'works' => [], 'extra' => []];
+            $absent = AbsenceResolver::absentDates($inputs['holidays'], $inputs['days_off'], $inputs['works'], $inputs['extra'], $from->format('Y-m-d'), $to->format('Y-m-d'));
+            $available = AvailableHoursCalculator::availableSeconds($weeks, $from, $to, $absent);
+            $progress = [
+                'available_seconds' => $available,
+                'elapsed_seconds' => null,
+                'working_days' => 0,
+                'elapsed_working_days' => 0,
+                'working_days_left' => 0,
+            ];
+            if ($available !== null) {
+                $progress['elapsed_seconds'] = 0;
+                $progress['working_days'] = AvailableHoursCalculator::workingDays($weeks, $from, $to, $absent) ?? 0;
+                // On the 1st nothing has elapsed; on the last day nothing is left
+                if ($day->greaterThan($from)) {
+                    $yesterday = $day->subDay();
+                    // Null while no working week was in force yet: nothing elapsed
+                    $progress['elapsed_seconds'] = AvailableHoursCalculator::availableSeconds($weeks, $from, $yesterday, $absent) ?? 0;
+                    $progress['elapsed_working_days'] = AvailableHoursCalculator::workingDays($weeks, $from, $yesterday, $absent) ?? 0;
+                }
+                if ($day->lessThan($to)) {
+                    $progress['working_days_left'] = AvailableHoursCalculator::workingDays($weeks, $day->addDay(), $to, $absent) ?? 0;
+                }
+            }
+            $result[$memberId] = $progress;
         }
 
         return $result;

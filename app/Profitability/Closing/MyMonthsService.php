@@ -102,7 +102,7 @@ class MyMonthsService
                     'entries' => $entries,
                 ],
                 'working_days_left' => $month === $currentMonth
-                    ? $this->workingDaysAfter($organization, $member->getKey(), $today)
+                    ? $this->availability->monthProgress($organization, [$member->getKey()], self::date($today))[$member->getKey()]['working_days_left']
                     : 0,
                 'timer_running' => $this->hasRunningTimer($organization, $member, $month),
             ],
@@ -301,28 +301,6 @@ class MyMonthsService
             ->where('member_id', '=', $member->getKey())
             ->where('start', '>=', $from->utc()->format('Y-m-d H:i:s'))
             ->where('start', '<', $from->addMonthNoOverflow()->utc()->format('Y-m-d H:i:s'));
-    }
-
-    /**
-     * The person's working days left in the current month, today not included: weekdays with a working
-     * week above 0 h and no holiday or day off. Asked one day at a time, only for the month detail.
-     */
-    private function workingDaysAfter(Organization $organization, string $memberId, string $today): int
-    {
-        $end = self::date($today)->endOfMonth();
-
-        $count = 0;
-        for ($day = self::date($today)->addDay(); $day <= $end; $day = $day->addDay()) {
-            if ($day->isWeekend()) {
-                continue;
-            }
-            $available = $this->availability->rangeFor($organization, [$memberId], $day, $day)[$memberId]['available_seconds'] ?? null;
-            if ($available !== null && $available > 0) {
-                $count++;
-            }
-        }
-
-        return $count;
     }
 
     private static function currentMonth(string $today): string

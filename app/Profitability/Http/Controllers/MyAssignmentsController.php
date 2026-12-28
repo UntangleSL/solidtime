@@ -20,8 +20,10 @@ use Illuminate\Routing\Controller;
 /**
  * The caller's own assignments this month (PEOP-06, D-10): for the current month in the profitability
  * timezone, every project with hours allocated to the caller (name, colour, assigned and logged hours)
- * and the caller's days off this month (holidays not counted, D-14/A8). The client derives the remaining
- * hours.
+ * and the caller's days off this month (holidays not counted, D-14/A8). For pace (D-01, O-06) it also
+ * carries the caller's available hours and working days, whole and up to yesterday, the hours logged on
+ * projects without an assignment and the available hours not assigned to any project. The client derives
+ * the remaining hours.
  *
  * Any non-placeholder member of the organization; the member is always the caller's own membership
  * (PermissionStore), never an id from the request, so nobody can read someone else's rows. A placeholder
@@ -65,7 +67,8 @@ class MyAssignmentsController extends Controller
             ->where('project_allocations.planned_seconds', '>', 0)
             ->get(['project_allocations.project_id', 'project_allocations.planned_seconds', 'projects.name', 'projects.color']);
 
-        $logged = $allocations->isEmpty() ? [] : $this->logged->byProjectForMember(
+        // Always read, also without assignments: time on other projects is reported too
+        $logged = $this->logged->byProjectForMember(
             $organization->getKey(),
             $memberId,
             $monthStart,
@@ -90,11 +93,22 @@ class MyAssignmentsController extends Controller
         usort($projects, fn (array $a, array $b): int => [$b['assigned_seconds'], mb_strtolower($a['name']), $a['project_id']]
             <=> [$a['assigned_seconds'], mb_strtolower($b['name']), $b['project_id']]);
 
+        $progress = $this->availability->monthProgress($organization, [$memberId], $today)[$memberId];
+        $available = $progress['available_seconds'];
+        $assigned = array_sum(array_column($projects, 'assigned_seconds'));
+        $otherLogged = array_sum(array_diff_key($logged, array_flip(array_column($projects, 'project_id'))));
+
         return new JsonResponse([
             'data' => [
                 'month' => $month,
                 'projects' => $projects,
                 'days_off_count' => $this->availability->daysOffCount($organization, $memberId, $monthStart, $monthEnd),
+                'available_seconds' => $available,
+                'elapsed_seconds' => $progress['elapsed_seconds'],
+                'working_days' => $progress['working_days'],
+                'elapsed_working_days' => $progress['elapsed_working_days'],
+                'other_logged_seconds' => $otherLogged,
+                'unassigned_seconds' => $available === null ? null : max(0, $available - $assigned),
             ],
             'meta' => [
                 'current_month' => $month,

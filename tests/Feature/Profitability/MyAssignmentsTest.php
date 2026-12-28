@@ -18,9 +18,11 @@ use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberDayOff;
 use App\Profitability\Models\MemberHolidayCalendar;
+use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\Models\ProjectAllocation;
 use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\AvailabilityService;
+use App\Profitability\Reporting\AvailableHoursCalculator;
 use App\Profitability\Reporting\ConsumptionQuery;
 use App\Profitability\Reporting\LoggedHoursQuery;
 use Illuminate\Support\Carbon;
@@ -31,12 +33,15 @@ use Tests\TestCaseWithDatabase;
 
 /**
  * The employee's own assignments this month (PEOP-06, D-10): per project allocated to the caller, the
- * assigned and logged hours, plus the days off this month (holidays not counted, D-14/A8). The member is
- * always the caller's own; hours only.
+ * assigned and logged hours, plus the days off this month (holidays not counted, D-14/A8), the figures of
+ * pace (completed working days only, D-01, O-06), the hours on other projects and the unassigned hours.
+ * The member is always the caller's own; hours only.
  */
 #[CoversClass(MyAssignmentsController::class)]
 #[CoversClass(LoggedHoursQuery::class)]
 #[UsesClass(AvailabilityService::class)]
+#[UsesClass(AvailableHoursCalculator::class)]
+#[UsesClass(MemberWorkWeek::class)]
 #[UsesClass(AbsenceLoader::class)]
 #[UsesClass(AbsenceResolver::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -159,6 +164,32 @@ class MyAssignmentsTest extends TestCaseWithDatabase
         return $calendar;
     }
 
+    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours): void
+    {
+        $workWeek = new MemberWorkWeek;
+        $workWeek->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'effective_from' => $effectiveFrom,
+            'weekly_seconds' => $weeklyHours * self::HOUR,
+            'chargeability_target_percent' => 80,
+        ]);
+        $workWeek->save();
+    }
+
+    /**
+     * @param  array<string, mixed>  $expected
+     */
+    private function assertFigures(TestResponse $response, array $expected): void
+    {
+        $response->assertOk();
+        foreach ($expected as $key => $value) {
+            // A missing key would read as null too
+            $this->assertArrayHasKey($key, $response->json('data'));
+            $this->assertSame($value, $response->json('data.'.$key), $key);
+        }
+    }
+
     /**
      * @return list<string>
      */
@@ -197,6 +228,7 @@ class MyAssignmentsTest extends TestCaseWithDatabase
         $this->entry($data->member, $website, '2027-03-01 08:00:00', 4 * self::HOUR);
         $this->entry($data->member, $website, '2027-03-02 08:00:00', 2 * self::HOUR);
         $this->entry($data->member, $seo, '2027-03-03 08:00:00', 2 * self::HOUR);
+        $this->workWeek($data->member, '2027-01-01', 40);
         $this->actAs($data->user);
 
         // Act
@@ -224,6 +256,12 @@ class MyAssignmentsTest extends TestCaseWithDatabase
                     ],
                 ],
                 'days_off_count' => 0,
+                'available_seconds' => 184 * self::HOUR,
+                'elapsed_seconds' => 56 * self::HOUR,
+                'working_days' => 23,
+                'elapsed_working_days' => 7,
+                'other_logged_seconds' => 0,
+                'unassigned_seconds' => 124 * self::HOUR,
             ],
             'meta' => [
                 'current_month' => '2027-03-01',
@@ -424,5 +462,162 @@ class MyAssignmentsTest extends TestCaseWithDatabase
         $this->assertSame(['project_id', 'name', 'color', 'assigned_seconds', 'logged_seconds'], array_keys($response->json('data.projects.0')));
         $this->assertStringNotContainsString('12000', (string) $response->getContent());
         $response->assertJsonPath('data.projects.0.logged_seconds', 2 * self::HOUR);
+    }
+
+    public function test_nothing_has_elapsed_on_the_first_of_the_month(): void
+    {
+        // Arrange: Monday 1 March
+        Carbon::setTestNow('2027-03-01 10:00:00');
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert
+        $this->assertFigures($response, [
+            'available_seconds' => 184 * self::HOUR,
+            'elapsed_seconds' => 0,
+            'working_days' => 23,
+            'elapsed_working_days' => 0,
+        ]);
+    }
+
+    public function test_elapsed_time_on_a_weekend_runs_up_to_friday(): void
+    {
+        // Arrange: Sunday 14 March
+        Carbon::setTestNow('2027-03-14 10:00:00');
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert: 1 to 5 and 8 to 12 March
+        $this->assertFigures($response, [
+            'elapsed_seconds' => 80 * self::HOUR,
+            'elapsed_working_days' => 10,
+        ]);
+    }
+
+    public function test_holidays_and_days_off_are_neither_available_nor_elapsed(): void
+    {
+        // Arrange: a holiday on Tuesday 2 and a day off on Wednesday 3 March, and one day off still to come
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->holidays($data->member, ['2027-03-02']);
+        $this->addDayOff($data->member, '2027-03-03', '2027-03-03');
+        $this->addDayOff($data->member, '2027-03-22', '2027-03-22');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert
+        $this->assertFigures($response, [
+            'available_seconds' => 160 * self::HOUR,
+            'elapsed_seconds' => 40 * self::HOUR,
+            'working_days' => 20,
+            'elapsed_working_days' => 5,
+        ]);
+    }
+
+    public function test_a_working_week_that_has_not_started_yet_has_elapsed_nothing(): void
+    {
+        // Arrange: the week starts on Monday 15 March, today is the 10th
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->workWeek($data->member, '2027-03-15', 40);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert: zero, not unknown
+        $this->assertFigures($response, [
+            'available_seconds' => 104 * self::HOUR,
+            'elapsed_seconds' => 0,
+            'working_days' => 13,
+            'elapsed_working_days' => 0,
+            'unassigned_seconds' => 104 * self::HOUR,
+        ]);
+    }
+
+    public function test_time_on_projects_without_an_assignment_is_reported_apart(): void
+    {
+        // Arrange: no assignment at all; time on two projects, on an absence project and without a project
+        $data = $this->createUserWithRole(Role::Employee);
+        $website = $this->project($data->organization, 'Website');
+        $seo = $this->project($data->organization, 'SEO');
+        $vacaciones = $this->absenceProject($data->organization, 'Vacaciones');
+        $this->entry($data->member, $website, '2027-03-01 08:00:00', 3 * self::HOUR);
+        $this->entry($data->member, $seo, '2027-03-02 08:00:00', 2 * self::HOUR);
+        $this->entry($data->member, $vacaciones, '2027-03-03 08:00:00', 8 * self::HOUR);
+        $this->entry($data->member, null, '2027-03-04 08:00:00', self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert
+        $this->assertFigures($response, [
+            'projects' => [],
+            'other_logged_seconds' => 5 * self::HOUR,
+        ]);
+    }
+
+    public function test_an_assigned_project_is_not_counted_as_other(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $website = $this->project($data->organization, 'Website');
+        $seo = $this->project($data->organization, 'SEO');
+        $this->allocate($data->member, $website, '2027-03-01', 20);
+        $this->entry($data->member, $website, '2027-03-01 08:00:00', 3 * self::HOUR);
+        $this->entry($data->member, $seo, '2027-03-02 08:00:00', 2 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert
+        $this->assertFigures($response, ['other_logged_seconds' => 2 * self::HOUR]);
+        $response->assertJsonPath('data.projects.0.logged_seconds', 3 * self::HOUR);
+    }
+
+    public function test_unassigned_hours_are_never_below_zero(): void
+    {
+        // Arrange: 200 h assigned in a month of 184 available hours
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->allocate($data->member, $this->project($data->organization, 'Website'), '2027-03-01', 200);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert
+        $this->assertFigures($response, ['unassigned_seconds' => 0]);
+    }
+
+    public function test_without_a_working_week_the_hours_are_unknown(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->allocate($data->member, $this->project($data->organization, 'Website'), '2027-03-01', 20);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert: unknown, never zero
+        $this->assertFigures($response, [
+            'available_seconds' => null,
+            'elapsed_seconds' => null,
+            'working_days' => 0,
+            'elapsed_working_days' => 0,
+            'unassigned_seconds' => null,
+        ]);
     }
 }
