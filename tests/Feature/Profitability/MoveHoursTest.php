@@ -18,12 +18,15 @@ use App\Profitability\Closing\ClosedMonthGuard;
 use App\Profitability\Closing\ClosingCalendar;
 use App\Profitability\Closing\ClosingCopy;
 use App\Profitability\Closing\ClosingSettings;
+use App\Profitability\Closing\MissingHours;
 use App\Profitability\Closing\MonthState;
 use App\Profitability\Closing\MoveHoursService;
+use App\Profitability\Closing\MyMonthsService;
 use App\Profitability\Closing\ProjectMoveRecorder;
 use App\Profitability\Closing\SplitPermit;
 use App\Profitability\Closing\SplitPlan;
 use App\Profitability\Exceptions\ClosedMonthException;
+use App\Profitability\Http\Controllers\MonthClosingController;
 use App\Profitability\Http\Controllers\MoveHoursController;
 use App\Profitability\Http\Requests\MoveHoursRequest;
 use App\Profitability\Models\AbsenceProject;
@@ -63,6 +66,9 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(ClosingSettings::class)]
 #[UsesClass(ClosingCopy::class)]
 #[UsesClass(MonthState::class)]
+#[UsesClass(MonthClosingController::class)]
+#[UsesClass(MyMonthsService::class)]
+#[UsesClass(MissingHours::class)]
 #[UsesClass(ClosedMonthException::class)]
 #[UsesClass(AvailabilityService::class)]
 #[UsesClass(LoggedHoursQuery::class)]
@@ -822,5 +828,233 @@ class MoveHoursTest extends TestCaseWithDatabase
         $permit->forget($entry);
         $entry->end = $end->copy()->subHour();
         $this->assertTrue($refused($entry));
+    }
+
+    public function test_a_manager_cannot_move_the_hours_of_another_person(): void
+    {
+        // Arrange: the core Manager holds the same time entry permissions as Owner and Admin
+        $data = $this->fixture();
+        $manager = $this->memberOf($data->organization, Role::Manager);
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($manager->user);
+
+        // Act + Assert: not here
+        $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.entry_ids', [self::CHANGED_MESSAGE]);
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+
+        // Act + Assert: and not in the normal editor
+        $this->edit($data->organization, $manager->user, $entry, ['project_id' => $data->y->getKey()])
+            ->assertStatus(400)
+            ->assertJsonPath('key', 'time_entry_month_closed')
+            ->assertJsonPath('message', 'Jan 2027 is closed for this person. Ask them to move the hours, or ask an Owner or Admin.');
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+    }
+
+    /**
+     * @return array<string, array{0: Role}>
+     */
+    public static function exemptRoles(): array
+    {
+        return [
+            'owner' => [Role::Owner],
+            'admin' => [Role::Admin],
+        ];
+    }
+
+    #[DataProvider('exemptRoles')]
+    public function test_owner_and_admin_move_like_anybody_and_use_the_editor_after_the_review(Role $role): void
+    {
+        // Arrange
+        $data = $this->fixture($role);
+        $first = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $second = $this->workEntry($data->member, $data->x, '2027-01-12 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act + Assert: in review
+        $this->move($data->organization, ['entry_ids' => [$first->getKey()], 'project_id' => $data->y->getKey()])
+            ->assertNoContent();
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 1);
+
+        // Act + Assert: in final, not here but in the normal editor, which records it
+        Carbon::setTestNow('2027-03-03 10:00:00');
+        $this->move($data->organization, ['entry_ids' => [$second->getKey()], 'project_id' => $data->y->getKey()])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.month', [self::REVIEW_ENDED_MESSAGE]);
+        $this->assertSame($data->x->getKey(), $this->fresh($second)->project_id);
+        $this->edit($data->organization, $data->user, $second, ['project_id' => $data->y->getKey()])->assertOk();
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 2);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'time_entry_id' => $second->getKey(),
+            'from_project_id' => $data->x->getKey(),
+            'to_project_id' => $data->y->getKey(),
+            'moved_by_user_id' => $data->user->getKey(),
+        ]);
+    }
+
+    public function test_the_same_move_sent_twice_is_recorded_once(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+        $body = ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()];
+
+        // Act + Assert
+        $this->move($data->organization, $body)->assertNoContent();
+        $this->move($data->organization, $body)->assertStatus(422)->assertJsonValidationErrors(['project_id']);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 1);
+    }
+
+    public function test_moving_back_restores_the_figures_and_keeps_both_records(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+        $before = $this->snapshot($data->member);
+
+        // Act
+        $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()])
+            ->assertNoContent();
+        $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->x->getKey()])
+            ->assertNoContent();
+
+        // Assert
+        $this->assertSame($before, $this->snapshot($data->member));
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 2);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'from_project_id' => $data->y->getKey(),
+            'to_project_id' => $data->x->getKey(),
+            'seconds' => 8 * self::HOUR,
+        ]);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function kindsOfMove(): array
+    {
+        return [
+            'several whole entries' => ['whole'],
+            'the end of an entry' => ['tail'],
+            'the start of an entry at the end of the month' => ['head'],
+            'part of an entry without a project' => ['no project'],
+        ];
+    }
+
+    #[DataProvider('kindsOfMove')]
+    public function test_no_move_changes_the_total_or_the_covered_time(string $kind): void
+    {
+        // Arrange: four hours on X that stay, plus what moves
+        $data = $this->fixture();
+        $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 4 * self::HOUR);
+        $x = $data->x->getKey();
+        $y = $data->y->getKey();
+        [$entries, $seconds, $expected] = match ($kind) {
+            'whole' => [
+                [
+                    $this->workEntry($data->member, $data->x, '2027-01-12 08:00:00', 8 * self::HOUR),
+                    $this->workEntry($data->member, $data->x, '2027-01-13 08:00:00', 3 * self::HOUR),
+                ],
+                null,
+                [$x => 4 * self::HOUR, $y => 11 * self::HOUR],
+            ],
+            'tail' => [
+                [$this->workEntry($data->member, $data->x, '2027-01-12 08:00:00', 8 * self::HOUR)],
+                2 * self::HOUR,
+                [$x => 10 * self::HOUR, $y => 2 * self::HOUR],
+            ],
+            'head' => [
+                [$this->workEntry($data->member, $data->x, '2027-01-31 19:00:00', 8 * self::HOUR)],
+                2 * self::HOUR,
+                [$x => 10 * self::HOUR, $y => 2 * self::HOUR],
+            ],
+            'no project' => [
+                [$this->workEntry($data->member, null, '2027-01-12 08:00:00', 6 * self::HOUR)],
+                5400,
+                [$x => 4 * self::HOUR, $y => 5400, 'none' => 6 * self::HOUR - 5400],
+            ],
+            default => $this->fail('Unknown kind '.$kind),
+        };
+        ksort($expected);
+        $this->actAs($data->user);
+        $before = $this->snapshot($data->member);
+
+        // Act
+        $this->move($data->organization, [
+            'entry_ids' => array_map(static fn (TimeEntry $entry): string => $entry->id, $entries),
+            'project_id' => $y,
+            ...($seconds === null ? [] : ['seconds' => $seconds]),
+        ])->assertNoContent();
+
+        // Assert
+        $after = $this->snapshot($data->member);
+        $this->assertSame($before['total'], $after['total']);
+        $this->assertSame($before['first_start'], $after['first_start']);
+        $this->assertSame($before['last_end'], $after['last_end']);
+        $this->assertSame($expected, $after['projects']);
+    }
+
+    public function test_missing_hours_fall_only_when_time_without_a_project_gets_one(): void
+    {
+        // Arrange: January 2027 has 168 h at 40 h a week
+        $data = $this->fixture();
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $onX = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $loose = $this->workEntry($data->member, null, '2027-01-12 08:00:00', 6 * self::HOUR);
+        $this->actAs($data->user);
+        $missing = fn (): mixed => $this->getJson(route('profitability.me.months.show', [
+            'organization' => $data->organization->getKey(),
+            'month' => '2027-01',
+        ], false))->assertOk()->json('data.missing_seconds');
+        $this->assertSame(160 * self::HOUR, $missing());
+
+        // Act + Assert: between two projects nothing changes
+        $this->move($data->organization, ['entry_ids' => [$onX->getKey()], 'project_id' => $data->y->getKey()])
+            ->assertNoContent();
+        $this->assertSame(160 * self::HOUR, $missing());
+
+        // Act + Assert: part of the loose time, then the rest of it
+        $this->move($data->organization, [
+            'entry_ids' => [$loose->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => 2 * self::HOUR,
+        ])->assertNoContent();
+        $this->assertSame(158 * self::HOUR, $missing());
+        $this->move($data->organization, ['entry_ids' => [$loose->getKey()], 'project_id' => $data->y->getKey()])
+            ->assertNoContent();
+        $this->assertSame(154 * self::HOUR, $missing());
+    }
+
+    /**
+     * What a move must not change, and the seconds per project, of the person's January.
+     *
+     * @return array{total: int, first_start: int, last_end: int, projects: array<string, int>}
+     */
+    private function snapshot(Member $member): array
+    {
+        $entries = TimeEntry::query()
+            ->where('member_id', '=', $member->getKey())
+            ->where('start', '>=', '2026-12-31 23:00:00')
+            ->where('start', '<', '2027-01-31 23:00:00')
+            ->whereNotNull('end')
+            ->get();
+
+        $projects = [];
+        foreach ($entries as $entry) {
+            $key = $entry->project_id ?? 'none';
+            $projects[$key] = ($projects[$key] ?? 0) + (int) $entry->getDuration()?->totalSeconds;
+        }
+        ksort($projects);
+
+        return [
+            'total' => array_sum($projects),
+            'first_start' => (int) $entries->min(static fn (TimeEntry $entry): int => $entry->start->getTimestamp()),
+            'last_end' => (int) $entries->max(static fn (TimeEntry $entry): int => (int) $entry->end?->getTimestamp()),
+            'projects' => $projects,
+        ];
     }
 }
