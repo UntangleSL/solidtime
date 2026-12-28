@@ -10,6 +10,7 @@ use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Closing\ClosedMonthGuard;
 use App\Profitability\Console\RenewPeriodsCommand;
 use App\Profitability\Console\ReportNonBillableCommand;
+use App\Profitability\Http\Middleware\AtomicBulkTimeEntries;
 use App\Profitability\Http\Middleware\ShareProfitabilityInertiaData;
 use App\Profitability\Http\Middleware\ShareWorkPlanningInertiaData;
 use App\Profitability\Periods\RecordRenewalPause;
@@ -51,6 +52,10 @@ class ProfitabilityServiceProvider extends ServiceProvider
         // their docblocks for why).
         $router->pushMiddlewareToGroup('web', ShareProfitabilityInertiaData::class);
         $router->pushMiddlewareToGroup('web', ShareWorkPlanningInertiaData::class);
+
+        // Phase 9.1: core's bulk update and delete become all or nothing, so a closed month never leaves
+        // half a selection changed (see the middleware's docblock).
+        $router->pushMiddlewareToGroup('api', AtomicBulkTimeEntries::class);
 
         // D-05: one saving listener covers the API, the importers and the Outlook conversion, because all
         // of them end in TimeEntry::save(). Resolved per event so no state outlives an Octane request.
