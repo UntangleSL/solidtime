@@ -186,7 +186,8 @@ describe('MyAssignmentsCard', () => {
         expect(axiosGet).toHaveBeenCalledWith(MY_URL);
         expect(byTestId('profitability-my-assignments-card')).toHaveLength(1);
         expect(one('profitability-my-assignments-card').textContent).toContain('My assignments');
-        expect(text('profitability-my-assignments-month')).toEqual(['Mar 2027']);
+        // Without the months URL the current month is a name only
+        expect(text('profitability-my-month-text')).toEqual(['Mar 2027']);
         expect(text('profitability-my-assignments-name')).toEqual(['Acme web', 'Beta support']);
         expect(one('profitability-my-assignments-name').getAttribute('title')).toBe('Acme web');
         expect(text('profitability-my-assignments-assigned')).toEqual(['40 h', '10 h']);
@@ -409,7 +410,12 @@ const monthLabels = {
     close: 'Close month',
     reopen: 'Reopen month',
     move: 'Move hours',
+    progress: 'Working days completed: :done of :total',
+    open_current: 'Closes by itself on :date.',
+    closed_current: 'Closed by you: no new time until you reopen it, by :date at the latest.',
+    close_early: 'Close month early',
     close_aria: 'Close month: :month',
+    close_early_aria: 'Close month early: :month',
     reopen_aria: 'Reopen month: :month',
     error: 'Couldn’t load your months.',
     closed_toast: ':month closed. You can reopen it until :date.',
@@ -430,9 +436,9 @@ function monthRow(month: string, state: string, overrides: Record<string, unknow
     };
 }
 
-function monthsPayload(ended: unknown[], locksApply = true) {
+function monthsPayload(ended: unknown[], locksApply = true, current: unknown = null) {
     return {
-        data: { ended, current: null },
+        data: { ended, current },
         meta: { current_month: '2027-03-01', today: '2027-03-03', locks_apply: locksApply },
     };
 }
@@ -441,18 +447,26 @@ function serverError() {
     return Object.assign(new Error('Server Error'), { response: { status: 500 } });
 }
 
-/** The card with months: `ended` is read on every request, so a test changes it after a save. */
-function serveMonths(state: { ended: unknown[]; locksApply?: boolean }) {
+/** The card with months: `state` is read on every request, so a test changes it after a save. */
+function serveMonths(state: {
+    ended: unknown[];
+    locksApply?: boolean;
+    current?: unknown;
+    assignments?: Record<string, unknown>;
+}) {
     axiosGet.mockImplementation((url: string) => {
-        if (url === MY_URL) return Promise.resolve({ data: payload() });
+        if (url === MY_URL) return Promise.resolve({ data: payload(state.assignments) });
         if (url === MONTHS_URL) {
-            return Promise.resolve({ data: monthsPayload(state.ended, state.locksApply) });
+            return Promise.resolve({
+                data: monthsPayload(state.ended, state.locksApply, state.current),
+            });
         }
-        if (url === `${MONTHS_URL}/2027-02`) {
+        const detail = url.startsWith(`${MONTHS_URL}/`) ? url.slice(MONTHS_URL.length + 1) : null;
+        if (detail === '2027-02' || detail === '2027-03') {
             return Promise.resolve({
                 data: {
                     data: {
-                        ...monthRow('2027-02-01', 'open'),
+                        ...monthRow(`${detail}-01`, 'open'),
                         without_project: { seconds: 0, entries: [] },
                         working_days_left: 0,
                         timer_running: false,
@@ -465,12 +479,40 @@ function serveMonths(state: { ended: unknown[]; locksApply?: boolean }) {
     });
 }
 
+/** The lines of ended months; the current month (Mar 2027) has its own tests. */
 function monthLines(): [string | null, string | null][] {
-    return byTestId('profitability-my-month').map((line) => [
-        line.getAttribute('data-month'),
-        line.getAttribute('data-state'),
-    ]);
+    return byTestId('profitability-my-month')
+        .map((line): [string | null, string | null] => [
+            line.getAttribute('data-month'),
+            line.getAttribute('data-state'),
+        ])
+        .filter(([month]) => month !== '2027-03-01');
 }
+
+function currentLine(): HTMLElement {
+    const line = byTestId('profitability-my-month').find(
+        (element) => element.getAttribute('data-month') === '2027-03-01'
+    );
+    if (!line) throw new Error('No current month line');
+    return line;
+}
+
+/** The text of each cell of the row with the test id. */
+function cells(testid: string): string[] {
+    return Array.from(one(testid).querySelectorAll('[role="cell"]')).map((cell) =>
+        (cell.textContent ?? '').trim()
+    );
+}
+
+/** A working week: 8 of 20 days completed, so 64 of 160 available hours. */
+const monthFigures = {
+    available_seconds: 160 * H,
+    elapsed_seconds: 64 * H,
+    working_days: 20,
+    elapsed_working_days: 8,
+    other_logged_seconds: 0,
+    unassigned_seconds: 110 * H,
+};
 
 function lineButton(month: string): HTMLButtonElement {
     const button = document.body.querySelector<HTMLButtonElement>(
@@ -687,5 +729,232 @@ describe('MyAssignmentsCard months', () => {
         await flushPromises();
         expect(addNotification).toHaveBeenCalledWith('error', message);
         expect(monthLines()).toEqual([['2027-02-01', 'review']]);
+    });
+});
+
+describe('MyAssignmentsCard pace, other projects and current month', () => {
+    const currentOpen = () => monthRow('2027-03-01', 'open', { missing_seconds: 100 * H });
+
+    function project(
+        project_id: string,
+        assigned_seconds: number,
+        logged_seconds: number
+    ): Record<string, unknown> {
+        return {
+            project_id,
+            name: project_id,
+            color: '#ef5350',
+            assigned_seconds,
+            logged_seconds,
+        };
+    }
+
+    beforeEach(() => {
+        pageProps.workPlanning = {
+            enabled: true,
+            urls: { my_assignments: MY_URL, days_off: DAYS_OFF_URL, my_months: MONTHS_URL },
+            labels: {
+                my_assignments: {
+                    ...myAssignmentsLabels,
+                    pace: { on: 'On pace', behind: ':n h behind', ahead: ':n h ahead' },
+                    other_projects: 'Other projects',
+                    unassigned: 'Unassigned hours: :h',
+                    month: monthLabels,
+                    close: { title: 'Close :month?', keep_open: 'Keep month open' },
+                },
+                days_off: daysOffLabels,
+            },
+        };
+    });
+
+    it('puts a neutral pace line under the meter, and none under a project that is over', async () => {
+        serveMonths({ ended: [], assignments: monthFigures });
+        mountCard();
+        await flushPromises();
+        // 40 h x 64 / 160 = 16 h expected, 12 h logged: exactly the 4 h tolerance
+        expect(text('profitability-my-assignments-pace')).toEqual(['On pace']);
+        const pace = one('profitability-my-assignments-pace');
+        expect(pace.className).toContain('text-xs');
+        expect(pace.className).toContain('text-text-secondary');
+        expect(pace.className).not.toContain('amber');
+        expect(pace.querySelector('svg')).toBeNull();
+        const rows = byTestId('profitability-my-assignments-row');
+        const meter = rows[0]!.querySelector('[data-testid="profitability-allocation-meter"]')!;
+        expect(meter.compareDocumentPosition(pace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(
+            rows[1]!.querySelector('[data-testid="profitability-my-assignments-over"]')
+        ).not.toBeNull();
+        expect(rows[1]!.contains(pace)).toBe(false);
+    });
+
+    it('says how far behind or ahead a project is', async () => {
+        serveMonths({
+            ended: [],
+            assignments: {
+                ...monthFigures,
+                projects: [project('p-behind', 40 * H, 10 * H), project('p-ahead', 20 * H, 13 * H)],
+            },
+        });
+        mountCard();
+        await flushPromises();
+        expect(text('profitability-my-assignments-pace')).toEqual(['6 h behind', '5 h ahead']);
+    });
+
+    it('shows no pace, progress or unassigned hours without a working week', async () => {
+        serveMonths({
+            ended: [],
+            current: monthRow('2027-03-01', 'open', {
+                available_seconds: null,
+                missing_seconds: null,
+            }),
+            assignments: {
+                available_seconds: null,
+                elapsed_seconds: null,
+                working_days: 0,
+                elapsed_working_days: 0,
+                other_logged_seconds: 0,
+                unassigned_seconds: null,
+            },
+        });
+        mountCard();
+        await flushPromises();
+        expect(byTestId('profitability-my-assignments-pace')).toHaveLength(0);
+        expect(byTestId('profitability-my-assignments-unassigned')).toHaveLength(0);
+        expect(byTestId('profitability-my-month-missing')).toHaveLength(0);
+        expect(currentLine().textContent).not.toContain('Working days completed');
+        expect(currentLine().textContent).toContain('Closes by itself on 7 Mar 2027.');
+        expect(one('profitability-my-assignments-footer').textContent).not.toContain('0 h');
+    });
+
+    it('adds an Other projects row before Total, with its hours in the Logged total', async () => {
+        serveMonths({
+            ended: [],
+            assignments: { ...monthFigures, other_logged_seconds: 3 * H },
+        });
+        mountCard();
+        await flushPromises();
+        expect(cells('profitability-my-assignments-other')).toEqual([
+            'Other projects',
+            '—',
+            '3 h',
+            '—',
+        ]);
+        expect(cells('profitability-my-assignments-total')).toEqual([
+            'Total',
+            '50 h',
+            '30 h',
+            '28 h',
+        ]);
+        const other = one('profitability-my-assignments-other');
+        const totalRow = one('profitability-my-assignments-total');
+        expect(
+            other.compareDocumentPosition(totalRow) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+    });
+
+    it('has no Other projects row at zero', async () => {
+        serveMonths({ ended: [], assignments: monthFigures });
+        mountCard();
+        await flushPromises();
+        expect(byTestId('profitability-my-assignments-other')).toHaveLength(0);
+    });
+
+    it('renders a table for other projects when nothing is assigned', async () => {
+        serveMonths({
+            ended: [],
+            assignments: { ...monthFigures, projects: [], other_logged_seconds: 3 * H },
+        });
+        mountCard();
+        await flushPromises();
+        expect(byTestId('profitability-my-assignments-empty')).toHaveLength(0);
+        expect(byTestId('profitability-my-assignments-table')).toHaveLength(1);
+        expect(cells('profitability-my-assignments-total')).toEqual(['Total', '0 h', '3 h', '0 h']);
+    });
+
+    it('puts unassigned hours first in the footer, also in the empty state', async () => {
+        serveMonths({
+            ended: [],
+            assignments: { ...monthFigures, projects: [], unassigned_seconds: 120 * H },
+        });
+        mountCard();
+        await flushPromises();
+        expect(byTestId('profitability-my-assignments-empty')).toHaveLength(1);
+        expect(text('profitability-my-assignments-unassigned')).toEqual([
+            'Unassigned hours: 120 h',
+        ]);
+        const footer = one('profitability-my-assignments-footer').textContent ?? '';
+        expect(footer.indexOf('Unassigned hours')).toBeLessThan(footer.indexOf('Days off'));
+    });
+
+    it('shows the working days of the current month and offers to close it early', async () => {
+        serveMonths({ ended: [], current: currentOpen(), assignments: monthFigures });
+        const card = mountCard();
+        await flushPromises();
+        const line = currentLine();
+        expect(line.textContent).toContain('Mar 2027 · Working days completed: 8 of 20');
+        expect(line.textContent).toContain('Closes by itself on 7 Mar 2027.');
+        // Missing hours of a month in progress never show on the card (UI-D32)
+        expect(byTestId('profitability-my-month-missing')).toHaveLength(0);
+        const button = lineButton('2027-03-01');
+        expect(button.textContent?.trim()).toBe('Close month early');
+        expect(button.getAttribute('aria-label')).toBe('Close month early: Mar 2027');
+        const table = one('profitability-my-assignments-table');
+        expect(line.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        button.click();
+        await flushPromises();
+        expect(card.findComponent(CloseMonthDialog).props('month')).toBe('2027-03-01');
+        expect(calls(`${MONTHS_URL}/2027-03`)).toBe(1);
+        expect(axiosPost).not.toHaveBeenCalled();
+    });
+
+    it('offers to reopen a current month closed early, without missing hours', async () => {
+        serveMonths({
+            ended: [],
+            current: monthRow('2027-03-01', 'closed', { missing_seconds: 100 * H }),
+            assignments: monthFigures,
+        });
+        mountCard();
+        await flushPromises();
+        expect(currentLine().textContent).toContain(
+            'Closed by you: no new time until you reopen it, by 7 Mar 2027 at the latest.'
+        );
+        expect(byTestId('profitability-my-month-missing')).toHaveLength(0);
+        expect(lineButton('2027-03-01').textContent?.trim()).toBe('Reopen month');
+    });
+
+    it('shows month and progress only when no lock applies', async () => {
+        serveMonths({ ended: [], locksApply: false, assignments: monthFigures });
+        mountCard();
+        await flushPromises();
+        expect((currentLine().textContent ?? '').trim()).toBe(
+            'Mar 2027 · Working days completed: 8 of 20'
+        );
+        expect(currentLine().querySelector('button')).toBeNull();
+    });
+
+    it('names the current month from the assignments when the months fail', async () => {
+        axiosGet.mockImplementation((url: string) =>
+            url === MY_URL
+                ? Promise.resolve({ data: payload(monthFigures) })
+                : Promise.reject(serverError())
+        );
+        mountCard();
+        await vi.waitFor(() => expect(byTestId('profitability-my-months-error')).toHaveLength(1));
+        expect(currentLine().textContent).toContain('Mar 2027');
+        expect(currentLine().querySelector('button')).toBeNull();
+    });
+
+    it('keeps the current month line when the assignments fail', async () => {
+        axiosGet.mockImplementation((url: string) =>
+            url === MONTHS_URL
+                ? Promise.resolve({ data: monthsPayload([], true, currentOpen()) })
+                : Promise.reject(serverError())
+        );
+        mountCard();
+        await vi.waitFor(() =>
+            expect(byTestId('profitability-my-assignments-error')).toHaveLength(1)
+        );
+        expect(lineButton('2027-03-01').textContent?.trim()).toBe('Close month early');
     });
 });

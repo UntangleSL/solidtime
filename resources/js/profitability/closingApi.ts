@@ -11,6 +11,8 @@ import { isNotFound } from './summaryApi';
 // closing and reopening. The server derives every state and deadline and re-checks every write; the
 // client only displays them and never compares a date with its own clock. Hours only, never money.
 
+export { showsHours } from './closingMath';
+
 export type MonthState = 'open' | 'closed' | 'review' | 'final';
 
 export interface MonthRow {
@@ -157,11 +159,6 @@ export function parseMonthDetail(value: unknown): MonthDetail | null {
         timer_running: data.timer_running === true,
         locks_apply: parseMeta(value.meta).locks_apply,
     };
-}
-
-/** Whether the hours format shows the figure as more than 0 (one decimal of an hour). */
-export function showsHours(seconds: number | null): boolean {
-    return seconds !== null && Math.round(seconds / 360) > 0;
 }
 
 /** A deadline of the server, `D MMM YYYY`. */

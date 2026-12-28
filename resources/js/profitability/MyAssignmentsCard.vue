@@ -12,6 +12,7 @@ import { getCurrentOrganizationId } from '@/utils/useUser';
 import AllocationMeter from './AllocationMeter.vue';
 import CloseMonthDialog from './CloseMonthDialog.vue';
 import { formatDeadline, useMyMonthsQuery, useReopenMonth } from './closingApi';
+import { paceOf } from './closingMath';
 import DaysOffDialog from './DaysOffDialog.vue';
 import { formatHours, formatHoursNumber, formatMonth } from './format';
 import { t, useWorkPlanningProps } from './labels';
@@ -31,8 +32,10 @@ import { isNotFound } from './summaryApi';
 // money; project names are plain text (the employee may not see the project page). The card owns its
 // Dashboard row, so when it hides itself (workPlanning disabled, no URL, or a 404) no empty row is
 // left. Copy comes from the workPlanning prop (employees have no profitability labels, UI-D23).
-// Above the table, one line per ended month that is not final, with its single action (09.1,
-// UI-D28): closing opens a dialog with the month's figures first, reopening needs no confirmation.
+// Above the table, one line per ended month that is not final and one for the current month, each
+// with its single action (09.1, UI-D28): closing opens a dialog with the month's figures first,
+// reopening needs no confirmation. Per project a line says whether the person is on pace; hours on
+// other projects and hours nobody assigned are shown too (UI-D31, UI-D34). Nothing is blocked (D-02).
 const workPlanning = useWorkPlanningProps();
 const labels = computed(() => workPlanning.value.labels ?? null);
 
@@ -53,7 +56,11 @@ function hours(seconds: number): string {
 
 const assignments = computed(() => data.value ?? null);
 const projects = computed(() => assignments.value?.projects ?? []);
-const total = computed(() => totals(projects.value));
+const otherLogged = computed(() => assignments.value?.other_logged_seconds ?? 0);
+const total = computed(() => totals(projects.value, otherLogged.value));
+const unassigned = computed(() => assignments.value?.unassigned_seconds ?? null);
+// An em dash: the other projects have no assigned or remaining hours.
+const NONE = '—';
 
 // The month is a calendar month from the server (`YYYY-MM-01`), read as a local date.
 const monthLabel = computed(() =>
@@ -66,7 +73,22 @@ interface Row {
     logged: string;
     remaining: string;
     over: string | null;
+    pace: string | null;
     meterText: string;
+}
+
+/** "On pace", "6 h behind" or "5 h ahead"; null when there is nothing to compare with. */
+function paceText(project: MyAssignmentProject): string | null {
+    const pace = paceOf({
+        assigned: project.assigned_seconds,
+        logged: project.logged_seconds,
+        elapsed: assignments.value?.elapsed_seconds ?? null,
+        available: assignments.value?.available_seconds ?? null,
+    });
+    if (pace === null) return null;
+    return label(`my_assignments.pace.${pace.kind}`, {
+        n: formatHoursNumber(pace.seconds, numberFormat.value),
+    });
 }
 
 const rows = computed<Row[]>(() =>
@@ -83,6 +105,7 @@ const rows = computed<Row[]>(() =>
                           n: formatHoursNumber(over, numberFormat.value),
                       })
                     : null,
+            pace: paceText(project),
             meterText: label('my_assignments.meter_valuetext', {
                 logged: hours(project.logged_seconds),
                 assigned: hours(project.assigned_seconds),
@@ -123,6 +146,19 @@ const loading = computed(
 );
 const endedMonths = computed(() => months.data.value?.ended ?? []);
 const locksApply = computed(() => months.data.value?.meta.locks_apply ?? true);
+
+// The current month's line replaces a plain month caption. Its name and working days come from the
+// assignments, so it stays without a row (no lock applies, or the months failed): no action then.
+const currentRow = computed(() => months.data.value?.current ?? null);
+const currentMonth = computed(() => currentRow.value?.month ?? assignments.value?.month ?? null);
+const progress = computed(() => {
+    const data = assignments.value;
+    if (data === null || data.available_seconds === null || data.working_days === 0) return null;
+    return label('my_assignments.month.progress', {
+        done: data.elapsed_working_days,
+        total: data.working_days,
+    });
+});
 const monthsFailed = computed(
     () => months.isError.value && !months.data.value && !isNotFound(months.error.value)
 );
@@ -237,6 +273,18 @@ async function reopen(month: string) {
                         :number-format="numberFormat"
                         @close="openClose"
                         @reopen="reopen" />
+                    <MyMonthLine
+                        v-if="currentMonth !== null"
+                        current
+                        :row="currentRow"
+                        :month="currentMonth"
+                        :locks-apply="locksApply"
+                        :progress="progress"
+                        :loading="busyMonth === currentMonth"
+                        :disabled="busyMonth !== null && busyMonth !== currentMonth"
+                        :number-format="numberFormat"
+                        @close="openClose"
+                        @reopen="reopen" />
                     <div
                         v-if="!assignments"
                         class="px-4 py-3 flex flex-wrap items-center gap-3 text-sm text-text-secondary"
@@ -247,13 +295,8 @@ async function reopen(month: string) {
                         </Button>
                     </div>
                     <template v-else>
-                        <p
-                            class="px-4 pt-3 text-xs text-text-secondary"
-                            data-testid="profitability-my-assignments-month">
-                            {{ monthLabel }}
-                        </p>
                         <div
-                            v-if="projects.length === 0"
+                            v-if="projects.length === 0 && otherLogged === 0"
                             class="px-4 py-6 flex flex-col items-center text-center gap-1"
                             data-testid="profitability-my-assignments-empty">
                             <p class="text-base font-semibold text-text-primary">
@@ -352,7 +395,28 @@ async function reopen(month: string) {
                                                 :value-text="row.meterText"
                                                 size="sm" />
                                         </span>
+                                        <span
+                                            v-if="row.pace !== null"
+                                            class="text-xs text-text-secondary text-right tabular-nums"
+                                            data-testid="profitability-my-assignments-pace">
+                                            {{ row.pace }}
+                                        </span>
                                     </span>
+                                </div>
+                                <div
+                                    v-if="otherLogged > 0"
+                                    role="row"
+                                    class="py-3 border-b border-card-background-separator text-base text-text-primary tabular-nums"
+                                    :class="GRID"
+                                    data-testid="profitability-my-assignments-other">
+                                    <span role="cell" :class="NAME_CELL">
+                                        {{ label('my_assignments.other_projects') }}
+                                    </span>
+                                    <span role="cell" class="text-right">{{ NONE }}</span>
+                                    <span role="cell" class="text-right">
+                                        {{ hours(otherLogged) }}
+                                    </span>
+                                    <span role="cell" class="text-right">{{ NONE }}</span>
                                 </div>
                             </div>
                             <div role="rowgroup">
@@ -380,13 +444,24 @@ async function reopen(month: string) {
                             class="mx-4 py-3 border-t border-card-background-separator flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm"
                             data-testid="profitability-my-assignments-footer">
                             <span
-                                class="text-text-secondary tabular-nums"
-                                data-testid="profitability-my-assignments-days-off-count">
-                                {{
-                                    label('my_assignments.days_off_count', {
-                                        n: assignments.days_off_count,
-                                    })
-                                }}
+                                class="flex flex-wrap items-center gap-x-2 text-text-secondary tabular-nums">
+                                <template v-if="unassigned !== null">
+                                    <span data-testid="profitability-my-assignments-unassigned">
+                                        {{
+                                            label('my_assignments.unassigned', {
+                                                h: hours(unassigned),
+                                            })
+                                        }}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                </template>
+                                <span data-testid="profitability-my-assignments-days-off-count">
+                                    {{
+                                        label('my_assignments.days_off_count', {
+                                            n: assignments.days_off_count,
+                                        })
+                                    }}
+                                </span>
                             </span>
                             <button
                                 ref="manageLink"

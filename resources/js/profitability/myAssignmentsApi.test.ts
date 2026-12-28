@@ -30,6 +30,12 @@ describe('parseMyAssignments', () => {
                 month: '2027-03-01',
                 projects: [project(), project({ project_id: 'p-2', name: 'Beta', color: '#000' })],
                 days_off_count: 4,
+                available_seconds: 160 * H,
+                elapsed_seconds: 80 * H,
+                working_days: 20,
+                elapsed_working_days: 10,
+                other_logged_seconds: 3 * H,
+                unassigned_seconds: 80 * H,
             },
             meta: { current_month: '2027-03-01', today: '2027-03-15' },
         });
@@ -37,8 +43,31 @@ describe('parseMyAssignments', () => {
             month: '2027-03-01',
             projects: [project(), project({ project_id: 'p-2', name: 'Beta', color: '#000' })],
             days_off_count: 4,
+            available_seconds: 160 * H,
+            elapsed_seconds: 80 * H,
+            working_days: 20,
+            elapsed_working_days: 10,
+            other_logged_seconds: 3 * H,
+            unassigned_seconds: 80 * H,
             meta: { current_month: '2027-03-01', today: '2027-03-15' },
         });
+    });
+
+    it('keeps absent figures of the month unknown, never 0, and reads absent counts as 0', () => {
+        const parsed = parseMyAssignments({
+            data: {
+                month: '2027-03-01',
+                projects: [],
+                available_seconds: null,
+                unassigned_seconds: 'x',
+            },
+        });
+        expect(parsed?.available_seconds).toBeNull();
+        expect(parsed?.elapsed_seconds).toBeNull();
+        expect(parsed?.other_logged_seconds).toBeNull();
+        expect(parsed?.unassigned_seconds).toBeNull();
+        expect(parsed?.working_days).toBe(0);
+        expect(parsed?.elapsed_working_days).toBe(0);
     });
 
     it('returns null without data, month or a project list', () => {
@@ -124,6 +153,21 @@ describe('row math', () => {
         expect(totals([])).toEqual({
             assigned_seconds: 0,
             logged_seconds: 0,
+            remaining_seconds: 0,
+        });
+    });
+
+    it('totals count time on other projects as logged only', () => {
+        expect(
+            totals([project({ assigned_seconds: 40 * H, logged_seconds: 10 * H })], 3 * H)
+        ).toEqual({
+            assigned_seconds: 40 * H,
+            logged_seconds: 13 * H,
+            remaining_seconds: 30 * H,
+        });
+        expect(totals([], 3 * H)).toEqual({
+            assigned_seconds: 0,
+            logged_seconds: 3 * H,
             remaining_seconds: 0,
         });
     });

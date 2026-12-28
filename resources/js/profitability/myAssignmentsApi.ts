@@ -25,6 +25,16 @@ export interface MyAssignments {
     month: string;
     projects: MyAssignmentProject[];
     days_off_count: number;
+    /** Hours of the month the person can work; null without a working week. */
+    available_seconds: number | null;
+    /** Available hours of the working days completed so far; null without a working week. */
+    elapsed_seconds: number | null;
+    working_days: number;
+    elapsed_working_days: number;
+    /** Logged this month on projects without an assignment. */
+    other_logged_seconds: number | null;
+    /** Available hours nobody has assigned; null without a working week. */
+    unassigned_seconds: number | null;
     meta: {
         current_month: string | null;
         today: string | null;
@@ -48,6 +58,11 @@ function isString(value: unknown): value is string {
 
 function seconds(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+/** A figure that may be unknown: never read as 0. */
+function optionalSeconds(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : null;
 }
 
 const MONTH = /^\d{4}-\d{2}-\d{2}$/;
@@ -80,6 +95,12 @@ export function parseMyAssignments(value: unknown): MyAssignments | null {
                 .filter((project): project is MyAssignmentProject => project !== null)
         ),
         days_off_count: Math.round(seconds(data.days_off_count)),
+        available_seconds: optionalSeconds(data.available_seconds),
+        elapsed_seconds: optionalSeconds(data.elapsed_seconds),
+        working_days: Math.round(seconds(data.working_days)),
+        elapsed_working_days: Math.round(seconds(data.elapsed_working_days)),
+        other_logged_seconds: optionalSeconds(data.other_logged_seconds),
+        unassigned_seconds: optionalSeconds(data.unassigned_seconds),
         meta: {
             current_month: isString(meta.current_month) ? meta.current_month : null,
             today: isString(meta.today) ? meta.today : null,
@@ -107,8 +128,14 @@ export function overSeconds(assigned: number, logged: number): number {
     return Math.max(Math.max(0, logged) - Math.max(0, assigned), 0);
 }
 
-/** The total row of the card. */
-export function totals(projects: readonly MyAssignmentProject[]): MyAssignmentTotals {
+/**
+ * The total row of the card. Time on projects without an assignment counts as logged only: it is
+ * assigned to nobody and takes nothing from what remains.
+ */
+export function totals(
+    projects: readonly MyAssignmentProject[],
+    otherLogged = 0
+): MyAssignmentTotals {
     return projects.reduce<MyAssignmentTotals>(
         (sum, project) => ({
             assigned_seconds: sum.assigned_seconds + project.assigned_seconds,
@@ -117,7 +144,7 @@ export function totals(projects: readonly MyAssignmentProject[]): MyAssignmentTo
                 sum.remaining_seconds +
                 remainingSeconds(project.assigned_seconds, project.logged_seconds),
         }),
-        { assigned_seconds: 0, logged_seconds: 0, remaining_seconds: 0 }
+        { assigned_seconds: 0, logged_seconds: otherLogged, remaining_seconds: 0 }
     );
 }
 
