@@ -300,7 +300,7 @@ return [
         'table_aria' => 'Occupancy',
         'kpi' => [
             'available' => 'Available hours',
-            'assigned' => 'Assigned hours',
+            'assigned' => 'Assigned (team average)',
             'free' => 'Free hours',
             'over_count' => 'People over-allocated',
         ],

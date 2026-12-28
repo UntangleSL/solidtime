@@ -294,7 +294,7 @@ return [
         'table_aria' => 'Ocupación',
         'kpi' => [
             'available' => 'Horas disponibles',
-            'assigned' => 'Horas asignadas',
+            'assigned' => 'Asignado (media del equipo)',
             'free' => 'Horas libres',
             'over_count' => 'Personas sobreasignadas',
         ],

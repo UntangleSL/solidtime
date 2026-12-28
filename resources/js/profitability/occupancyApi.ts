@@ -296,6 +296,14 @@ export function cellStatus(available: number | null, assigned: number): CellStat
     return { kind: 'free', seconds: available - assignedSeconds };
 }
 
+/**
+ * The assigned share of the available hours, or null when nothing is available. The Team row passes its
+ * totals, so its share is a weighted average and never a mean of percentages (UI-D39).
+ */
+export function assignedShare(available: number | null, assigned: number): number | null {
+    return available !== null && available > 0 ? assigned / available : null;
+}
+
 /** Whether `month` has passed; without the server's current month nothing has. */
 function hasPassed(month: string, currentMonth: string | null): boolean {
     return currentMonth !== null && isPastMonth(month, currentMonth);

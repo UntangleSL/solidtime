@@ -616,6 +616,40 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $this->assertSame(340 * self::HOUR, $response->json('meta.team.1.total_logged_seconds'));
     }
 
+    public function test_team_figures_are_totals_of_the_members_with_available_hours(): void
+    {
+        // Arrange: February 2027 has 20 weekdays, so 40 h and 20 h weeks give 160 h and 80 h. A third
+        // person has no working week and a former member has a week and an allocation
+        $data = $this->createUserWithRole(Role::Owner);
+        $halfTime = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $noWeek = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $former = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->workWeek($halfTime, '2027-01-01', 20);
+        $this->workWeek($former, '2027-01-01', 40);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->allocate($data->member, $project, '2027-02-01', 120);
+        $this->allocate($halfTime, $project, '2027-02-01', 40);
+        $this->allocate($noWeek, $project, '2027-02-01', 10);
+        $this->allocate($former, $project, '2027-02-01', 5);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, '2027-02', 1);
+
+        // Assert: 160 of 240 h; the totals also carry the 15 h of the two people left out of the share
+        $response->assertOk();
+        $response->assertJsonPath('meta.team', [[
+            'month' => '2027-02-01',
+            'available_seconds' => 240 * self::HOUR,
+            'assigned_seconds' => 160 * self::HOUR,
+            'free_seconds' => 80 * self::HOUR,
+            'missing_seconds' => null,
+            'total_assigned_seconds' => 175 * self::HOUR,
+            'total_logged_seconds' => 0,
+        ]]);
+    }
+
     public function test_without_closing_settings_no_month_has_a_state_or_missing_hours(): void
     {
         // Arrange

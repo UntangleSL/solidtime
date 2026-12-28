@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { Link } from '@inertiajs/vue3';
+import { createReusableTemplate } from '@vueuse/core';
 import {
     ChevronLeft,
     ChevronRight,
@@ -32,8 +33,8 @@ import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import AllocationMeter from './AllocationMeter.vue';
 import PersonAssignmentsDialog from './PersonAssignmentsDialog.vue';
-import { showsHours, type Deviation } from './closingMath';
-import { formatHours, formatHoursNumber, formatMonth } from './format';
+import { deviationOf, showsHours, type Deviation } from './closingMath';
+import { formatHours, formatHoursNumber, formatMonth, formatPercent } from './format';
 import {
     readQueryParam,
     replaceQueryParam,
@@ -43,6 +44,7 @@ import {
 } from './labels';
 import { isCurrentMonth, isPastMonth, monthKey, shiftWindow, windowLabel } from './monthWindow';
 import {
+    assignedShare,
     cellStatus,
     DEFAULT_OCCUPANCY_WINDOW_LENGTH,
     OCCUPANCY_WINDOW_LENGTHS,
@@ -58,11 +60,13 @@ import {
     type OccupancyMonth,
     type OccupancyRow,
     type OccupancySort,
+    type OccupancyTeam,
 } from './occupancyApi';
 
 // The Occupancy tab of the Profitability page (PEOP-05, D-09, UI-SPEC Surface 2): for the months the
-// viewer picks (1, 3, 6 or 12, default 3, owner request 2026-12-03), each person's assigned of available hours, a meter, free or over hours and (current and past months)
-// logged hours. Owner, Admin and every project manager: the page lists this tab only when the
+// viewer picks (1, 3, 6 or 12, default 3, owner request 2026-12-03), each person's assigned share of
+// their available hours, a meter, free or over hours and (current month) logged hours, under a Team row
+// with the weighted team figures (UI-D39). Owner, Admin and every project manager: the page lists this tab only when the
 // server's `views` carries `occupancy`, and the endpoint answers 404 to anybody else. Hours only, and
 // the month cells never break hours down by project (UI-D18). Over capacity is red, always with icon
 // and words (UI-D16). Past months show what happened instead (UI-D38): logged of assigned, the
@@ -179,10 +183,21 @@ const kpi = computed(() => {
     if (!figures) return null;
     return {
         available: hours(figures.available_seconds),
-        assigned: hours(figures.assigned_seconds),
         free: hours(figures.free_seconds),
         overCount: figures.over_count,
     };
+});
+
+function teamOf(month: string): OccupancyTeam | null {
+    return meta.value?.team.find((team) => monthKey(team.month) === monthKey(month)) ?? null;
+}
+
+// "Assigned (team average)": the share of the first visible month; unknown without available hours.
+const teamShare = computed(() => {
+    const team = months.value[0] === undefined ? null : teamOf(months.value[0]);
+    const share =
+        team === null ? null : assignedShare(team.available_seconds, team.assigned_seconds);
+    return share === null ? undefined : formatPercent(share);
 });
 
 const kpiCaption = computed(() => {
@@ -272,10 +287,25 @@ function pastFigures(
     };
 }
 
+const [DefinePastLines, PastLines] = createReusableTemplate<{ figures: PastFigures }>();
+
+/** "75 % of 160 h", or null when nothing is available. */
+function shareText(available: number | null, assigned: number): string | null {
+    const share = assignedShare(available, assigned);
+    return share === null
+        ? null
+        : label('occupancy.cell.percent_of', {
+              pct: formatPercent(share),
+              available: hours(available ?? 0),
+          });
+}
+
 interface OccupancyCell {
     month: string;
     /** Set for a past month, which shows these lines instead of the ones below. */
     past: PastFigures | null;
+    /** The assigned share of the available hours; null when nothing is available. */
+    share: string | null;
     assigned: string;
     available: string;
     assignedSeconds: number;
@@ -306,6 +336,7 @@ function buildCell(row: OccupancyRow, month: string): OccupancyCell {
                   cell.missing_seconds
               )
             : null,
+        share: shareText(cell.available_seconds, cell.assigned_seconds),
         assigned: hours(cell.assigned_seconds),
         available: hours(cell.available_seconds ?? 0),
         assignedSeconds: cell.assigned_seconds,
@@ -319,6 +350,55 @@ function buildCell(row: OccupancyRow, month: string): OccupancyCell {
                 : label('occupancy.cell.logged', { h: hours(cell.logged_seconds) }),
     };
 }
+
+interface TeamCell {
+    month: string;
+    past: PastFigures | null;
+    share: string | null;
+    /** Free hours of a current or coming month. */
+    free: string;
+}
+
+function buildTeamCell(team: OccupancyTeam): Omit<TeamCell, 'month'> {
+    const logged = team.total_logged_seconds ?? 0;
+    const share = shareText(team.available_seconds, team.assigned_seconds);
+    let free = label('occupancy.cell.full');
+    if (share === null) free = label('occupancy.cell.none');
+    else if (team.free_seconds > 0) {
+        free = label('occupancy.cell.free', { n: hoursNumber(team.free_seconds) });
+    }
+    return {
+        past: isPast(team.month)
+            ? pastFigures(
+                  team.total_assigned_seconds,
+                  logged,
+                  deviationOf(team.total_assigned_seconds, logged),
+                  team.missing_seconds
+              )
+            : null,
+        share,
+        free,
+    };
+}
+
+// The Team row: from the server's figures for every listed person, so no filter or sort changes it.
+const teamCells = computed<(TeamCell | { month: string })[]>(() => {
+    if (!meta.value?.team.length) return [];
+    return months.value.map((month) => {
+        const team = teamOf(month);
+        return team === null ? { month } : { month, ...buildTeamCell(team) };
+    });
+});
+
+// The legend above the table explains the two kinds of cell that are in view.
+const legends = computed(() => {
+    const lines: string[] = [];
+    if (months.value.some((month) => !isPast(month))) {
+        lines.push(label('occupancy.legend_plan'));
+    }
+    if (months.value.some(isPast)) lines.push(label('occupancy.legend_past'));
+    return lines;
+});
 
 // Sort: name ascending by default; a month header sorts by that month's free hours, most free first,
 // so a project manager sees whom to assign, and a past one by deviation, most above plan first. A month
@@ -444,6 +524,28 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
 
 <template>
     <div data-testid="profitability-occupancy-view" class="space-y-6">
+        <DefinePastLines v-slot="{ figures }">
+            <div class="flex flex-col items-end gap-1" data-testid="profitability-occupancy-past">
+                <span
+                    class="text-base text-text-primary"
+                    data-testid="profitability-occupancy-summary">
+                    {{ figures.summary }}
+                </span>
+                <span
+                    class="text-xs text-text-secondary"
+                    data-testid="profitability-occupancy-deviation">
+                    {{ figures.deviation }}
+                </span>
+                <span
+                    v-if="figures.missing"
+                    :class="MISSING"
+                    data-testid="profitability-occupancy-missing">
+                    <TriangleAlert class="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{{ figures.missing }}</span>
+                </span>
+            </div>
+        </DefinePastLines>
+
         <Teleport :to="teleportTo ?? 'body'" :disabled="teleportTo === null">
             <div class="flex items-center gap-2" data-testid="profitability-occupancy-toolbar">
                 <LoadingSpinner
@@ -519,7 +621,7 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
             <div class="space-y-2">
                 <dl class="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
                     <StatCard :title="label('occupancy.kpi.available')" :value="kpi?.available" />
-                    <StatCard :title="label('occupancy.kpi.assigned')" :value="kpi?.assigned" />
+                    <StatCard :title="label('occupancy.kpi.assigned')" :value="teamShare" />
                     <StatCard :title="label('occupancy.kpi.free')" :value="kpi?.free" />
                     <StatCard :title="label('occupancy.kpi.over_count')">
                         <span
@@ -613,259 +715,292 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                     </div>
                 </Card>
 
-                <Card v-else>
-                    <TooltipProvider :delay-duration="300">
-                        <div class="overflow-x-auto">
-                            <div
-                                role="table"
-                                :aria-label="label('occupancy.table_aria')"
-                                class="grid min-w-full w-max lg:w-full"
-                                :style="gridTemplate"
-                                data-testid="profitability-occupancy-table">
-                                <TableHeading>
-                                    <div
-                                        role="columnheader"
-                                        :class="[HEADER, 'sticky left-0 z-10']"
-                                        :aria-sort="activeSort.by === 'name' ? 'ascending' : 'none'"
-                                        data-testid="profitability-occupancy-person-header">
-                                        <button
-                                            type="button"
-                                            :class="SORT_BUTTON"
-                                            data-testid="profitability-occupancy-sort-name"
-                                            @click="sortByName()">
-                                            {{ label('occupancy.columns.person') }}
-                                        </button>
-                                    </div>
-                                    <div
-                                        v-for="month in months"
-                                        :key="month"
-                                        role="columnheader"
-                                        :class="HEADER_NUMBER"
-                                        :aria-sort="monthAriaSort(month)"
-                                        data-testid="profitability-occupancy-month-header"
-                                        :data-month="month">
-                                        <Tooltip>
-                                            <TooltipTrigger as-child>
-                                                <button
-                                                    type="button"
-                                                    :class="[SORT_BUTTON, 'w-full text-right']"
-                                                    data-testid="profitability-occupancy-sort-month"
-                                                    @click="sortByMonth(month)">
-                                                    <span
-                                                        class="block text-sm tabular-nums"
-                                                        :class="
-                                                            isCurrent(month)
-                                                                ? 'font-semibold text-text-primary'
-                                                                : ''
-                                                        ">
-                                                        {{ formatMonth(month) }}
-                                                    </span>
-                                                    <span
-                                                        v-if="isCurrent(month)"
-                                                        class="block text-xs">
-                                                        {{ label('common.this_month_suffix') }}
-                                                    </span>
-                                                    <span
-                                                        v-else-if="stateText(month)"
-                                                        class="block text-xs"
-                                                        data-testid="profitability-occupancy-month-state">
-                                                        {{ stateText(month) }}
-                                                    </span>
-                                                </button>
-                                            </TooltipTrigger>
-                                            <TooltipContent>
-                                                <p>
-                                                    {{
-                                                        label(
-                                                            isPast(month)
-                                                                ? 'occupancy.sort_past_tooltip'
-                                                                : 'occupancy.sort_tooltip'
-                                                        )
-                                                    }}
-                                                </p>
-                                            </TooltipContent>
-                                        </Tooltip>
-                                    </div>
-                                </TableHeading>
-
+                <div v-else class="space-y-2">
+                    <div
+                        class="space-y-1 text-xs text-text-secondary"
+                        data-testid="profitability-occupancy-legend">
+                        <p v-for="line in legends" :key="line">{{ line }}</p>
+                    </div>
+                    <Card>
+                        <TooltipProvider :delay-duration="300">
+                            <div class="overflow-x-auto">
                                 <div
-                                    v-for="{ row, cells, overMonths } in tableRows"
-                                    :key="row.member_id"
-                                    role="row"
-                                    class="contents group"
-                                    data-testid="profitability-occupancy-row"
-                                    :data-member-id="row.member_id">
-                                    <div
-                                        role="cell"
-                                        :class="[
-                                            CELL,
-                                            'sticky left-0 z-10 bg-card-background flex items-center gap-2',
-                                        ]">
-                                        <button
-                                            v-if="!row.is_placeholder"
-                                            type="button"
-                                            :class="PERSON_BUTTON"
-                                            :aria-label="
-                                                label('occupancy.person.open_aria', {
-                                                    name: row.name,
-                                                })
+                                    role="table"
+                                    :aria-label="label('occupancy.table_aria')"
+                                    class="grid min-w-full w-max lg:w-full"
+                                    :style="gridTemplate"
+                                    data-testid="profitability-occupancy-table">
+                                    <TableHeading>
+                                        <div
+                                            role="columnheader"
+                                            :class="[HEADER, 'sticky left-0 z-10']"
+                                            :aria-sort="
+                                                activeSort.by === 'name' ? 'ascending' : 'none'
                                             "
-                                            data-testid="profitability-occupancy-open-person"
-                                            :data-member-id="row.member_id"
-                                            @click="openPerson(row, $event)">
+                                            data-testid="profitability-occupancy-person-header">
+                                            <button
+                                                type="button"
+                                                :class="SORT_BUTTON"
+                                                data-testid="profitability-occupancy-sort-name"
+                                                @click="sortByName()">
+                                                {{ label('occupancy.columns.person') }}
+                                            </button>
+                                        </div>
+                                        <div
+                                            v-for="month in months"
+                                            :key="month"
+                                            role="columnheader"
+                                            :class="HEADER_NUMBER"
+                                            :aria-sort="monthAriaSort(month)"
+                                            data-testid="profitability-occupancy-month-header"
+                                            :data-month="month">
+                                            <Tooltip>
+                                                <TooltipTrigger as-child>
+                                                    <button
+                                                        type="button"
+                                                        :class="[SORT_BUTTON, 'w-full text-right']"
+                                                        data-testid="profitability-occupancy-sort-month"
+                                                        @click="sortByMonth(month)">
+                                                        <span
+                                                            class="block text-sm tabular-nums"
+                                                            :class="
+                                                                isCurrent(month)
+                                                                    ? 'font-semibold text-text-primary'
+                                                                    : ''
+                                                            ">
+                                                            {{ formatMonth(month) }}
+                                                        </span>
+                                                        <span
+                                                            v-if="isCurrent(month)"
+                                                            class="block text-xs">
+                                                            {{ label('common.this_month_suffix') }}
+                                                        </span>
+                                                        <span
+                                                            v-else-if="stateText(month)"
+                                                            class="block text-xs"
+                                                            data-testid="profitability-occupancy-month-state">
+                                                            {{ stateText(month) }}
+                                                        </span>
+                                                    </button>
+                                                </TooltipTrigger>
+                                                <TooltipContent>
+                                                    <p>
+                                                        {{
+                                                            label(
+                                                                isPast(month)
+                                                                    ? 'occupancy.sort_past_tooltip'
+                                                                    : 'occupancy.sort_tooltip'
+                                                            )
+                                                        }}
+                                                    </p>
+                                                </TooltipContent>
+                                            </Tooltip>
+                                        </div>
+                                    </TableHeading>
+
+                                    <div
+                                        v-if="teamCells.length > 0"
+                                        role="row"
+                                        class="contents"
+                                        data-testid="profitability-occupancy-team">
+                                        <div
+                                            role="cell"
+                                            :class="[
+                                                CELL,
+                                                'sticky left-0 z-10 bg-card-background flex items-center text-base font-semibold text-text-primary',
+                                            ]">
+                                            {{ label('occupancy.team') }}
+                                        </div>
+                                        <div
+                                            v-for="cell in teamCells"
+                                            :key="cell.month"
+                                            role="cell"
+                                            :class="[CELL, 'text-right tabular-nums']"
+                                            data-testid="profitability-occupancy-team-cell"
+                                            :data-month="cell.month">
+                                            <template v-if="'free' in cell">
+                                                <PastLines v-if="cell.past" :figures="cell.past" />
+                                                <div v-else class="flex flex-col items-end gap-1">
+                                                    <span
+                                                        v-if="cell.share"
+                                                        class="text-base text-text-primary"
+                                                        data-testid="profitability-occupancy-share">
+                                                        {{ cell.share }}
+                                                    </span>
+                                                    <span
+                                                        class="text-xs text-text-secondary"
+                                                        data-testid="profitability-occupancy-status">
+                                                        {{ cell.free }}
+                                                    </span>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+
+                                    <div
+                                        v-for="{ row, cells, overMonths } in tableRows"
+                                        :key="row.member_id"
+                                        role="row"
+                                        class="contents group"
+                                        data-testid="profitability-occupancy-row"
+                                        :data-member-id="row.member_id">
+                                        <div
+                                            role="cell"
+                                            :class="[
+                                                CELL,
+                                                'sticky left-0 z-10 bg-card-background flex items-center gap-2',
+                                            ]">
+                                            <button
+                                                v-if="!row.is_placeholder"
+                                                type="button"
+                                                :class="PERSON_BUTTON"
+                                                :aria-label="
+                                                    label('occupancy.person.open_aria', {
+                                                        name: row.name,
+                                                    })
+                                                "
+                                                data-testid="profitability-occupancy-open-person"
+                                                :data-member-id="row.member_id"
+                                                @click="openPerson(row, $event)">
+                                                <span
+                                                    class="block truncate text-base text-text-primary"
+                                                    :title="row.name"
+                                                    data-testid="profitability-occupancy-name">
+                                                    {{ row.name }}
+                                                </span>
+                                            </button>
                                             <span
-                                                class="block truncate text-base text-text-primary"
+                                                v-else
+                                                class="truncate text-base text-text-primary"
                                                 :title="row.name"
                                                 data-testid="profitability-occupancy-name">
                                                 {{ row.name }}
                                             </span>
-                                        </button>
-                                        <span
-                                            v-else
-                                            class="truncate text-base text-text-primary"
-                                            :title="row.name"
-                                            data-testid="profitability-occupancy-name">
-                                            {{ row.name }}
-                                        </span>
-                                        <Tooltip v-if="overMonths > 0">
-                                            <TooltipTrigger as-child>
-                                                <span
-                                                    tabindex="0"
-                                                    role="img"
-                                                    :class="['inline-flex shrink-0', OVER]"
-                                                    :aria-label="
-                                                        label('occupancy.row_flag', {
-                                                            n: overMonths,
-                                                        })
-                                                    "
-                                                    data-testid="profitability-occupancy-row-flag">
-                                                    <OctagonAlert
-                                                        class="size-3.5"
-                                                        aria-hidden="true" />
-                                                </span>
-                                            </TooltipTrigger>
-                                            <TooltipContent>
-                                                <p>
-                                                    {{
-                                                        label('occupancy.row_flag', {
-                                                            n: overMonths,
-                                                        })
-                                                    }}
-                                                </p>
-                                            </TooltipContent>
-                                        </Tooltip>
-                                        <Badge
-                                            v-if="row.is_placeholder"
-                                            class="shrink-0"
-                                            data-testid="profitability-occupancy-former">
-                                            {{ label('common.former_member') }}
-                                        </Badge>
-                                    </div>
-                                    <div
-                                        v-for="cell in cells"
-                                        :key="cell.month"
-                                        role="cell"
-                                        :class="[
-                                            CELL,
-                                            'text-right tabular-nums group-hover:bg-tertiary',
-                                        ]"
-                                        data-testid="profitability-occupancy-cell"
-                                        :data-month="cell.month"
-                                        :data-status="cell.past ? 'past' : cell.status.kind">
-                                        <div
-                                            v-if="cell.past"
-                                            class="flex flex-col items-end gap-1"
-                                            data-testid="profitability-occupancy-past">
-                                            <span
-                                                class="text-base text-text-primary"
-                                                data-testid="profitability-occupancy-summary">
-                                                {{ cell.past.summary }}
-                                            </span>
-                                            <span
-                                                class="text-xs text-text-secondary"
-                                                data-testid="profitability-occupancy-deviation">
-                                                {{ cell.past.deviation }}
-                                            </span>
-                                            <span
-                                                v-if="cell.past.missing"
-                                                :class="MISSING"
-                                                data-testid="profitability-occupancy-missing">
-                                                <TriangleAlert
-                                                    class="size-3.5 shrink-0"
-                                                    aria-hidden="true" />
-                                                <span>{{ cell.past.missing }}</span>
-                                            </span>
-                                        </div>
-                                        <div
-                                            v-else-if="cell.status.kind === 'no_week'"
-                                            class="flex flex-col items-end gap-1"
-                                            data-testid="profitability-occupancy-no-working-week">
-                                            <span class="text-sm text-text-secondary">
-                                                {{ label('occupancy.no_working_week') }}
-                                            </span>
-                                            <Link
-                                                v-if="canOpenSettings"
-                                                :href="settingsHref(row.member_id)"
-                                                :class="['text-xs', LINK]"
-                                                data-testid="profitability-occupancy-set-in-settings">
-                                                {{ label('admin.people.set_in_settings') }}
-                                            </Link>
-                                        </div>
-                                        <div v-else class="flex flex-col items-end gap-1">
-                                            <span
-                                                class="text-base text-text-primary whitespace-nowrap">
-                                                {{
-                                                    label('occupancy.cell.assigned_of', {
-                                                        assigned: cell.assigned,
-                                                        available: cell.available,
-                                                    })
-                                                }}
-                                            </span>
-                                            <AllocationMeter
-                                                size="sm"
-                                                :value="cell.assignedSeconds"
-                                                :capacity="cell.availableSeconds"
-                                                :value-text="cell.meterText" />
-                                            <Tooltip v-if="cell.status.kind === 'over'">
+                                            <Tooltip v-if="overMonths > 0">
                                                 <TooltipTrigger as-child>
                                                     <span
                                                         tabindex="0"
-                                                        :class="[
-                                                            'inline-flex items-center gap-1 text-xs font-semibold',
-                                                            OVER,
-                                                        ]"
-                                                        data-testid="profitability-occupancy-over">
+                                                        role="img"
+                                                        :class="['inline-flex shrink-0', OVER]"
+                                                        :aria-label="
+                                                            label('occupancy.row_flag', {
+                                                                n: overMonths,
+                                                            })
+                                                        "
+                                                        data-testid="profitability-occupancy-row-flag">
                                                         <OctagonAlert
-                                                            class="size-3.5 shrink-0"
+                                                            class="size-3.5"
                                                             aria-hidden="true" />
-                                                        <span>{{ cell.statusText }}</span>
                                                     </span>
                                                 </TooltipTrigger>
                                                 <TooltipContent>
-                                                    <p class="max-w-xs">
-                                                        {{ label('occupancy.over_tooltip') }}
+                                                    <p>
+                                                        {{
+                                                            label('occupancy.row_flag', {
+                                                                n: overMonths,
+                                                            })
+                                                        }}
                                                     </p>
                                                 </TooltipContent>
                                             </Tooltip>
-                                            <span
-                                                v-else
-                                                class="text-xs text-text-secondary"
-                                                data-testid="profitability-occupancy-status">
-                                                {{ cell.statusText }}
-                                            </span>
-                                            <span
-                                                v-if="cell.logged !== null"
-                                                class="text-xs text-text-secondary"
-                                                data-testid="profitability-occupancy-logged">
-                                                {{ cell.logged }}
-                                            </span>
+                                            <Badge
+                                                v-if="row.is_placeholder"
+                                                class="shrink-0"
+                                                data-testid="profitability-occupancy-former">
+                                                {{ label('common.former_member') }}
+                                            </Badge>
+                                        </div>
+                                        <div
+                                            v-for="cell in cells"
+                                            :key="cell.month"
+                                            role="cell"
+                                            :class="[
+                                                CELL,
+                                                'text-right tabular-nums group-hover:bg-tertiary',
+                                            ]"
+                                            data-testid="profitability-occupancy-cell"
+                                            :data-month="cell.month"
+                                            :data-status="cell.past ? 'past' : cell.status.kind">
+                                            <PastLines v-if="cell.past" :figures="cell.past" />
+                                            <div
+                                                v-else-if="cell.status.kind === 'no_week'"
+                                                class="flex flex-col items-end gap-1"
+                                                data-testid="profitability-occupancy-no-working-week">
+                                                <span class="text-sm text-text-secondary">
+                                                    {{ label('occupancy.no_working_week') }}
+                                                </span>
+                                                <Link
+                                                    v-if="canOpenSettings"
+                                                    :href="settingsHref(row.member_id)"
+                                                    :class="['text-xs', LINK]"
+                                                    data-testid="profitability-occupancy-set-in-settings">
+                                                    {{ label('admin.people.set_in_settings') }}
+                                                </Link>
+                                            </div>
+                                            <div v-else class="flex flex-col items-end gap-1">
+                                                <span
+                                                    v-if="cell.share"
+                                                    class="text-base text-text-primary"
+                                                    data-testid="profitability-occupancy-share">
+                                                    {{ cell.share }}
+                                                </span>
+                                                <span
+                                                    v-else-if="cell.assignedSeconds > 0"
+                                                    class="text-base text-text-primary"
+                                                    data-testid="profitability-occupancy-share">
+                                                    {{
+                                                        label('occupancy.cell.assigned_of', {
+                                                            assigned: cell.assigned,
+                                                            available: cell.available,
+                                                        })
+                                                    }}
+                                                </span>
+                                                <AllocationMeter
+                                                    size="sm"
+                                                    :value="cell.assignedSeconds"
+                                                    :capacity="cell.availableSeconds"
+                                                    :value-text="cell.meterText" />
+                                                <Tooltip v-if="cell.status.kind === 'over'">
+                                                    <TooltipTrigger as-child>
+                                                        <span
+                                                            tabindex="0"
+                                                            :class="[
+                                                                'inline-flex items-center gap-1 text-xs font-semibold',
+                                                                OVER,
+                                                            ]"
+                                                            data-testid="profitability-occupancy-over">
+                                                            <OctagonAlert
+                                                                class="size-3.5 shrink-0"
+                                                                aria-hidden="true" />
+                                                            <span>{{ cell.statusText }}</span>
+                                                        </span>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent>
+                                                        <p class="max-w-xs">
+                                                            {{ label('occupancy.over_tooltip') }}
+                                                        </p>
+                                                    </TooltipContent>
+                                                </Tooltip>
+                                                <span
+                                                    v-else
+                                                    class="text-xs text-text-secondary"
+                                                    data-testid="profitability-occupancy-status">
+                                                    {{ cell.statusText }}
+                                                </span>
+                                                <span
+                                                    v-if="cell.logged !== null"
+                                                    class="text-xs text-text-secondary"
+                                                    data-testid="profitability-occupancy-logged">
+                                                    {{ cell.logged }}
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                    </TooltipProvider>
-                </Card>
+                        </TooltipProvider>
+                    </Card>
+                </div>
             </template>
         </template>
 

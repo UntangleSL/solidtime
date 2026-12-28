@@ -448,5 +448,8 @@ test("the owner changes a person's hours from the Occupancy tab", async ({
     await expect(page.getByText('Assignments saved.')).toBeVisible();
     await dialog.getByTestId('profitability-person-assignments-close').click();
     await expect(dialog).toHaveCount(0);
-    await expect(occupancyRow).toContainText('12 h');
+    // The cell reads a share of the available hours: the 12 h are in the value text of its meter
+    await expect(
+        occupancyRow.getByTestId('profitability-allocation-meter').first()
+    ).toHaveAttribute('aria-valuetext', /^12 h of .+ assigned/);
 });

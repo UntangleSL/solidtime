@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import {
+    assignedShare,
     cellStatus,
     DEFAULT_OCCUPANCY_WINDOW_LENGTH,
     fetchOccupancy,
@@ -285,6 +286,20 @@ describe('cellStatus', () => {
         expect(cellStatus(120 * H, 126 * H)).toEqual({ kind: 'over', seconds: 6 * H });
         expect(cellStatus(120 * H, 120 * H + 1)).toEqual({ kind: 'over', seconds: 1 });
         expect(cellStatus(0, 8 * H)).toEqual({ kind: 'over', seconds: 8 * H });
+    });
+});
+
+describe('assignedShare', () => {
+    it('is assigned over available, over 1 when over-allocated', () => {
+        expect(assignedShare(240 * H, 160 * H)).toBeCloseTo(2 / 3);
+        expect(assignedShare(120 * H, 126 * H)).toBeCloseTo(1.05);
+        expect(assignedShare(120 * H, 0)).toBe(0);
+    });
+
+    it('is unknown without available hours', () => {
+        expect(assignedShare(0, 0)).toBeNull();
+        expect(assignedShare(0, 20 * H)).toBeNull();
+        expect(assignedShare(null, 20 * H)).toBeNull();
     });
 });
 

@@ -63,7 +63,7 @@ const labels = {
         table_aria: 'Occupancy',
         kpi: {
             available: 'Available hours',
-            assigned: 'Assigned hours',
+            assigned: 'Assigned (team average)',
             free: 'Free hours',
             over_count: 'People over-allocated',
         },
@@ -76,6 +76,7 @@ const labels = {
             full: 'No free hours',
             none: 'No available hours',
             logged: 'Logged :h',
+            percent_of: ':pct of :available',
             logged_of: ':logged of :assigned',
             above_plan: ':n h above plan',
             below_plan: ':n h below plan',
@@ -84,6 +85,9 @@ const labels = {
             missing: 'Missing :n h',
         },
         no_working_week: 'No working week',
+        team: 'Team',
+        legend_plan: 'Current and coming months: assigned % of available hours.',
+        legend_past: 'Past months: logged of assigned hours.',
         row_flag: 'Over-allocated in :n months',
         over_tooltip: 'Assigned hours are above available hours.',
         sort_tooltip: 'Sort by free hours',
@@ -159,6 +163,19 @@ function person(overrides: Record<string, unknown> = {}) {
     };
 }
 
+function teamMonth(month: string, overrides: Record<string, number | null> = {}) {
+    return {
+        month,
+        available_seconds: 368 * H,
+        assigned_seconds: 310 * H,
+        free_seconds: 84 * H,
+        missing_seconds: null,
+        total_assigned_seconds: 320 * H,
+        total_logged_seconds: 40 * H,
+        ...overrides,
+    };
+}
+
 function respond(
     rows: unknown[],
     kpi: Record<string, number> = {},
@@ -179,6 +196,7 @@ function respond(
                     over_count: 1,
                     ...kpi,
                 },
+                team: MONTHS.map((month) => teamMonth(month)),
                 ...meta,
             },
         },
@@ -265,13 +283,13 @@ describe('OccupancyView', () => {
         const values = Array.from(document.body.querySelectorAll('dd')).map((dd) =>
             clean(dd.textContent)
         );
-        expect(values).toEqual(['368 h', '310 h', '84 h', '1']);
+        expect(values).toEqual(['368 h', '84 %', '84 h', '1']);
         expect(query('profitability-occupancy-kpi-over-icon')).not.toBeNull();
         expect(text('profitability-occupancy-kpi-caption')).toBe('Figures for Mar 2027.');
         expect(text('profitability-occupancy-window')).toBe('Mar – Aug 2027');
     });
 
-    it('renders one row per person with assigned of available, a meter, free hours and logged', async () => {
+    it('renders one row per person with the assigned share, a meter, free hours and logged', async () => {
         share();
         respond([person(), person({ member_id: 'm-2', name: 'Bo' })]);
         mountView();
@@ -282,7 +300,7 @@ describe('OccupancyView', () => {
         expect(rowNames()).toEqual(['Ana', 'Bo']);
         const row = all('profitability-occupancy-row')[0] as HTMLElement;
         const march = cell(row, '2027-03-01');
-        expect(clean(march.textContent)).toContain('32 h of 120 h');
+        expect(text('profitability-occupancy-share', march)).toBe('27 % of 120 h');
         expect(text('profitability-occupancy-status', march)).toBe('88 h free');
         expect(text('profitability-occupancy-logged', march)).toBe('Logged 10 h');
         const meter = march.querySelector('[role="meter"]');
@@ -1105,6 +1123,210 @@ describe('OccupancyView', () => {
 
             expect(query('profitability-occupancy-row-flag')).toBeNull();
             expect(query('profitability-occupancy-over')).toBeNull();
+        });
+    });
+
+    // UI-D38 and UI-D39: how full each person and the team are
+    describe('assigned share and Team row', () => {
+        function teamCell(month = '2027-03-01'): HTMLElement {
+            const row = query('profitability-occupancy-team') as HTMLElement;
+            return row.querySelector<HTMLElement>(
+                `[data-testid="profitability-occupancy-team-cell"][data-month="${month}"]`
+            ) as HTMLElement;
+        }
+
+        function tile(): string {
+            return clean(document.body.querySelectorAll('dd')[1]?.textContent);
+        }
+
+        const week = (available: number | null, assigned: number) =>
+            months([{ available_seconds: available, assigned_seconds: assigned }]);
+
+        const THREE = [
+            person({ months: week(160 * H, 120 * H) }),
+            person({ member_id: 'm-2', name: 'Bo', months: week(80 * H, 40 * H) }),
+            person({ member_id: 'm-3', name: 'Carla', months: week(null, 10 * H) }),
+        ];
+
+        const THREE_TEAM = teamMonth('2027-03-01', {
+            available_seconds: 240 * H,
+            assigned_seconds: 160 * H,
+            free_seconds: 80 * H,
+        });
+
+        it('reads share, meter, free and, in the current month only, logged hours', async () => {
+            share();
+            respond([
+                person({
+                    months: months([
+                        {
+                            available_seconds: 160 * H,
+                            assigned_seconds: 120 * H,
+                            logged_seconds: 60 * H,
+                        },
+                        { available_seconds: 160 * H, assigned_seconds: 120 * H },
+                    ]),
+                }),
+            ]);
+            mountView();
+            await settle();
+
+            const row = all('profitability-occupancy-row')[0] as HTMLElement;
+            const march = cell(row, '2027-03-01');
+            expect(text('profitability-occupancy-share', march)).toBe('75 % of 160 h');
+            expect(march.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe(
+                '120 h of 160 h assigned, 40 h free'
+            );
+            expect(text('profitability-occupancy-status', march)).toBe('40 h free');
+            expect(text('profitability-occupancy-logged', march)).toBe('Logged 60 h');
+            const april = cell(row, '2027-04-01');
+            expect(text('profitability-occupancy-share', april)).toBe('75 % of 160 h');
+            expect(query('profitability-occupancy-logged', april)).toBeNull();
+        });
+
+        it('shows hours, not a percent, when nothing is available', async () => {
+            share();
+            respond([
+                person({
+                    months: months([
+                        { available_seconds: 0, assigned_seconds: 20 * H },
+                        { available_seconds: 0, assigned_seconds: 0 },
+                    ]),
+                }),
+            ]);
+            mountView();
+            await settle();
+
+            const row = all('profitability-occupancy-row')[0] as HTMLElement;
+            expect(text('profitability-occupancy-share', cell(row, '2027-03-01'))).toBe(
+                '20 h of 0 h'
+            );
+            const april = cell(row, '2027-04-01');
+            expect(query('profitability-occupancy-share', april)).toBeNull();
+            expect(text('profitability-occupancy-status', april)).toBe('No available hours');
+        });
+
+        it('puts the weighted team figures first, without a meter and not clickable', async () => {
+            share();
+            respond(THREE, {}, { team: [THREE_TEAM] });
+            mountView();
+            await settle();
+
+            const team = query('profitability-occupancy-team') as HTMLElement;
+            expect(clean(team.firstElementChild?.textContent)).toBe('Team');
+            expect(team.firstElementChild?.className).toContain('sticky');
+            expect(team.firstElementChild?.className).toContain('font-semibold');
+            // 160 of 240 h: not the 62.5 % mean of 75 % and 50 %
+            expect(text('profitability-occupancy-share', teamCell())).toBe('67 % of 240 h');
+            expect(text('profitability-occupancy-status', teamCell())).toBe('80 h free');
+            expect(team.querySelector('[role="meter"], button, a')).toBeNull();
+            expect(query('profitability-occupancy-logged', team)).toBeNull();
+            // First row under the header
+            const table = query('profitability-occupancy-table') as HTMLElement;
+            const testids = Array.from(table.querySelectorAll('[role="row"]')).map((row) =>
+                row.getAttribute('data-testid')
+            );
+            expect(testids[0]).toBe('profitability-occupancy-team');
+            expect(tile()).toBe('67 %');
+        });
+
+        it('shows a past month of the team as logged of assigned, deviation and missing', async () => {
+            share();
+            respond(
+                [person()],
+                {},
+                {
+                    current_month: '2027-04-01',
+                    team: [
+                        teamMonth('2027-03-01', {
+                            total_assigned_seconds: 2400 * H,
+                            total_logged_seconds: 2280 * H,
+                            missing_seconds: 90 * H,
+                        }),
+                    ],
+                }
+            );
+            mountView();
+            await settle();
+
+            const past = query('profitability-occupancy-past', teamCell()) as HTMLElement;
+            expect(Array.from(past.children).map((line) => clean(line.textContent))).toEqual([
+                '2,280 h of 2,400 h',
+                '120 h below plan',
+                'Missing 90 h',
+            ]);
+        });
+
+        it('leaves the tile unknown and the Team row in words without anybody available', async () => {
+            share();
+            respond(
+                [person()],
+                {},
+                {
+                    team: [
+                        teamMonth('2027-03-01', {
+                            available_seconds: 0,
+                            assigned_seconds: 0,
+                            free_seconds: 0,
+                        }),
+                    ],
+                }
+            );
+            mountView();
+            await settle();
+
+            expect(tile()).toBe('--');
+            expect(query('profitability-occupancy-share', teamCell())).toBeNull();
+            expect(text('profitability-occupancy-status', teamCell())).toBe('No available hours');
+        });
+
+        it('keeps the Team row through filtering and sorting', async () => {
+            share();
+            respond(
+                [
+                    ...Array.from({ length: 10 }, (_, index) =>
+                        person({ member_id: `m-${index}`, name: `Person ${index}` })
+                    ),
+                    person({ member_id: 'm-ana', name: 'Ana Lopez' }),
+                ],
+                {},
+                { team: [THREE_TEAM] }
+            );
+            mountView();
+            await settle();
+            const before = text('profitability-occupancy-team');
+
+            (query('profitability-occupancy-sort-month') as HTMLElement).click();
+            const input = query('profitability-occupancy-filter') as HTMLInputElement;
+            input.value = 'lopez';
+            input.dispatchEvent(new Event('input'));
+            await settle();
+
+            expect(rowNames()).toEqual(['Ana Lopez']);
+            expect(text('profitability-occupancy-team')).toBe(before);
+            expect(text('profitability-occupancy-share', teamCell())).toBe('67 % of 240 h');
+        });
+
+        it.each([
+            ['2027-03-01', ['Current and coming months: assigned % of available hours.']],
+            [
+                '2027-05-01',
+                [
+                    'Current and coming months: assigned % of available hours.',
+                    'Past months: logged of assigned hours.',
+                ],
+            ],
+            ['2027-09-01', ['Past months: logged of assigned hours.']],
+        ])('explains the months in view when the current one is %s', async (current, lines) => {
+            share();
+            respond([person()], {}, { current_month: current });
+            mountView();
+            await settle();
+
+            const legend = query('profitability-occupancy-legend') as HTMLElement;
+            expect(Array.from(legend.children).map((line) => clean(line.textContent))).toEqual(
+                lines
+            );
         });
     });
 });
