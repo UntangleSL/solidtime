@@ -154,6 +154,8 @@ Recent decisions affecting current work:
 - Phase 3.2 inserted (2026-11-10): Appearance & Untangle Branding (BRAND-01..04); 3.1 and 3.2 can run in parallel
 - Phase 4 now depends on 3.1 (create time entry from the hover tooltip, ASGN-01)
 
+- Phase 9.1 inserted (2026-12-28): Way of Working, plan vs actual (WORK-01..07), from the owner request of 2026-12-03
+
 ### Pending Todos
 
 - [Phase 6]: Owner UAT for OSYNC-01..03 on real Outlook meetings (six end-of-phase checks listed in .planning/phases/06-out-of-sync-detection/06-19-SUMMARY.md)

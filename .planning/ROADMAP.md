@@ -34,6 +34,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 7: Hardening & Release** - Complete deletion cleanup, impersonation guard, clean off switch, documented fork seams and upstream merge rehearsal
 - [x] **Phase 8: Project Hour Budgets & Profitability** - Each project carries its contract terms (hours and EUR, renewing); billable time consumes them; profitability by project, client and month with projection to close; team chargeability
 - [x] **Phase 9: People Assignment & Occupancy** - People assigned to projects with planned hours per month, occupancy, holiday calendars and days off; employees see their assignment
+- [ ] **Phase 9.1: Way of Working (Plan vs Actual)** (INSERTED) - People close their month, a longer project review where they can still move hours between projects, "Missing hours", and plan vs actual with pace for each role
 
 ## Phase Details
 
@@ -503,10 +504,26 @@ Plans:
 **Wave 7** *(blocked on Wave 6 completion)*
 - [x] 09-18-PLAN.md — Release: pin the green image, Dokploy deploy, public checks, Spanish owner message and checklist
 
+### Phase 9.1: Way of Working (Plan vs Actual) (INSERTED)
+
+**Goal**: As Untangle, I want each person to close their month and each project manager to review it against the plan, so that past figures are reliable and everyone sees whether they are above or below, without approvals.
+**Depends on**: Phase 9
+**Requirements**: WORK-01, WORK-02, WORK-03, WORK-04, WORK-05, WORK-06, WORK-07
+**Success Criteria** (what must be TRUE):
+  1. A person closes their month early or it closes by itself when the close period ends (7 calendar days by default); after that nobody but Owner/Admin can create, delete or resize its time, through any path of the app or API.
+  2. During the project review (23 more calendar days by default) the person can move their closed hours, or part of an entry, to another project and their total does not change; afterwards only Owner/Admin can.
+  3. Owner/Admin change both lengths and the first locked month in Profitability > Settings; months before the first locked month stay editable.
+  4. Each person sees their missing hours (available minus logged) before closing, and Owner/Admin and managers see them per person afterwards, as a calculated line with no time entries created.
+  5. The project manager sees per person assigned, logged and deviation for the month, whether it is provisional, in review or final, and which hours moved project after the close.
+  6. The employee's Dashboard card shows pace by elapsed working days per project and unassigned hours; going over is shown, never blocked.
+  7. The Occupancy tab shows assigned % per person, the team average, unassigned hours and, for past months, the deviation between plan and actual.
+
+**Plans**: TBD
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both depend only on Phase 3) → 4 → 5 and 6 (parallel, both depend only on Phase 4) → 7 → 8 → 9
+Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both depend only on Phase 3) → 4 → 5 and 6 (parallel, both depend only on Phase 4) → 7 → 8 → 9 → 9.1
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -521,3 +538,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 7. Hardening & Release | 7/7 | Complete (owner UAT pending) | 2026-11-27 |
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
+| 9.1 Way of Working (Plan vs Actual) | 0/TBD | Not started | - |
