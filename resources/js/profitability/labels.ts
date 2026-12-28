@@ -62,6 +62,7 @@ export interface WorkPlanningSharedProps {
     urls?: {
         my_assignments?: string;
         days_off?: string;
+        my_months?: string;
     };
     labels?: LabelTree;
 }
