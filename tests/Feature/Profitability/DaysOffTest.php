@@ -16,15 +16,23 @@ use App\Profitability\Absence\OverAllocationNotice;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Allocation\AllocationTotalsQuery;
+use App\Profitability\Closing\ClosedMonthGuard;
+use App\Profitability\Closing\ClosingCalendar;
+use App\Profitability\Closing\ClosingCopy;
+use App\Profitability\Closing\ClosingSettings;
+use App\Profitability\Closing\MonthState;
 use App\Profitability\Enums\AbsenceOverrideKind;
 use App\Profitability\Http\Controllers\DaysOffController;
 use App\Profitability\Http\Requests\DayOffRequest;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\ClientAccountManager;
+use App\Profitability\Models\ClosingLength;
+use App\Profitability\Models\ClosingSetting;
 use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberAbsenceOverride;
 use App\Profitability\Models\MemberDayOff;
 use App\Profitability\Models\MemberHolidayCalendar;
+use App\Profitability\Models\MemberMonthClosure;
 use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\Models\ProjectAllocation;
 use App\Profitability\Models\ProjectManager;
@@ -36,6 +44,7 @@ use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
+use Tests\Feature\Profitability\Support\InteractsWithClosing;
 use Tests\TestCaseWithDatabase;
 
 #[CoversClass(DaysOffController::class)]
@@ -57,10 +66,23 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(MemberHolidayCalendar::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
+#[UsesClass(ClosedMonthGuard::class)]
+#[UsesClass(ClosingCalendar::class)]
+#[UsesClass(ClosingCopy::class)]
+#[UsesClass(ClosingSettings::class)]
+#[UsesClass(MonthState::class)]
+#[UsesClass(ClosingSetting::class)]
+#[UsesClass(ClosingLength::class)]
+#[UsesClass(MemberMonthClosure::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
 class DaysOffTest extends TestCaseWithDatabase
 {
+    // For closingSettings() and closeMonth(); workWeek() and allocate() below replace the trait's own
+    use InteractsWithClosing;
+
     private const int HOUR = 3600;
+
+    private const string JANUARY_CLOSED = 'Jan 2027 is closed, so your days off in it can\'t change. Ask an Owner or Admin.';
 
     /**
      * Fails on any key naming money, at any depth (the same pattern as the Phase 8 matrix).
@@ -339,7 +361,7 @@ class DaysOffTest extends TestCaseWithDatabase
             'data' => [
                 'calendar' => ['id' => $calendar->getKey(), 'name' => 'Madrid'],
                 'days_off' => [
-                    ['id' => $id, 'starts_on' => '2027-03-29', 'ends_on' => '2027-04-02', 'working_days' => 4],
+                    ['id' => $id, 'starts_on' => '2027-03-29', 'ends_on' => '2027-04-02', 'working_days' => 4, 'locked' => false],
                 ],
                 'admin_days_off' => [],
                 'holidays' => [
@@ -625,8 +647,8 @@ class DaysOffTest extends TestCaseWithDatabase
         // Assert: seven weekdays across the new year, two of them holidays
         $current->assertOk();
         $this->assertSame([
-            ['id' => $newYear->getKey(), 'starts_on' => '2026-12-28', 'ends_on' => '2027-01-05', 'working_days' => 5],
-            ['id' => $june2027->getKey(), 'starts_on' => '2027-06-07', 'ends_on' => '2027-06-11', 'working_days' => 5],
+            ['id' => $newYear->getKey(), 'starts_on' => '2026-12-28', 'ends_on' => '2027-01-05', 'working_days' => 5, 'locked' => false],
+            ['id' => $june2027->getKey(), 'starts_on' => '2027-06-07', 'ends_on' => '2027-06-11', 'working_days' => 5, 'locked' => false],
         ], $current->json('data.days_off'));
         $this->assertSame(['2027-01-01', '2027-01-06'], array_column((array) $current->json('data.holidays'), 'date'));
         $this->assertSame(2027, $current->json('meta.year'));
@@ -752,5 +774,165 @@ class DaysOffTest extends TestCaseWithDatabase
         foreach ([$store, $mine, $admin] as $response) {
             $this->assertNoKeyMatches((array) $response->json(), self::MONEY_KEY);
         }
+    }
+
+    /**
+     * January 2027 closed by the person, in project review and final, for the roles the lock applies to.
+     *
+     * @return array<string, array{Role, string, bool}>
+     */
+    public static function closedJanuary(): array
+    {
+        $cases = [];
+        foreach (['employee' => Role::Employee, 'core manager' => Role::Manager] as $name => $role) {
+            $cases[$name.', closed by them'] = [$role, '2027-02-03 10:00:00', true];
+            $cases[$name.', in review'] = [$role, '2027-02-15 10:00:00', false];
+            $cases[$name.', final'] = [$role, '2027-03-10 10:00:00', false];
+        }
+
+        return $cases;
+    }
+
+    #[DataProvider('closedJanuary')]
+    public function test_own_days_off_in_a_closed_month_can_not_change(Role $role, string $now, bool $closedByPerson): void
+    {
+        // Arrange
+        Carbon::setTestNow($now);
+        $data = $this->createUserWithRole($role);
+        $this->closingSettings($data->organization);
+        if ($closedByPerson) {
+            $this->closeMonth($data->member, '2027-01-01');
+        }
+        $existing = $this->dayOff($data->member, '2027-01-11', '2027-01-12');
+        $this->actAs($data->user);
+
+        // Act
+        $store = $this->postMine($data->organization, ['starts_on' => '2027-01-18', 'ends_on' => '2027-01-19']);
+        $destroy = $this->deleteMine($data->organization, $existing->getKey());
+
+        // Assert
+        $store->assertUnprocessable()->assertJsonPath('errors.starts_on', [self::JANUARY_CLOSED]);
+        $destroy->assertUnprocessable()->assertJsonPath('errors.starts_on', [self::JANUARY_CLOSED]);
+        $this->assertSame([$existing->getKey()], MemberDayOff::query()->pluck('id')->all());
+    }
+
+    public function test_a_range_is_judged_by_the_months_it_is_stored_in(): void
+    {
+        // Arrange: 15 February, so January is in review and February is open
+        Carbon::setTestNow('2027-02-15 10:00:00');
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $this->actAs($data->user);
+
+        // Act: Friday 29 January to Tuesday 2 February, then Saturday 30 January to Tuesday 2 February
+        $spanning = $this->postMine($data->organization, ['starts_on' => '2027-01-29', 'ends_on' => '2027-02-02']);
+        $fromWeekend = $this->postMine($data->organization, ['starts_on' => '2027-01-30', 'ends_on' => '2027-02-02']);
+
+        // Assert
+        $spanning->assertUnprocessable()->assertJsonPath('errors.starts_on', [self::JANUARY_CLOSED]);
+        $fromWeekend->assertCreated()->assertJsonPath('data.starts_on', '2027-02-01');
+        $this->assertSame(1, MemberDayOff::query()->count());
+    }
+
+    public function test_a_stored_range_that_reaches_into_a_closed_month_can_not_be_removed(): void
+    {
+        // Arrange: January is in review, February open
+        Carbon::setTestNow('2027-02-15 10:00:00');
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $spanning = $this->dayOff($data->member, '2027-01-29', '2027-02-02');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->deleteMine($data->organization, $spanning->getKey());
+
+        // Assert
+        $response->assertUnprocessable()->assertJsonPath('errors.starts_on', [self::JANUARY_CLOSED]);
+        $this->assertNotNull($spanning->fresh());
+    }
+
+    public function test_open_months_and_organizations_without_closing_settings_work_as_before(): void
+    {
+        // Arrange: March is open with closing settings; the other organization has none
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $unlocked = $this->createUserWithRole(Role::Employee);
+
+        // Act
+        $this->actAs($data->user);
+        $open = $this->postMine($data->organization, ['starts_on' => '2027-03-22', 'ends_on' => '2027-03-23']);
+        $openRemoved = $this->deleteMine($data->organization, (string) $open->json('data.id'));
+        $this->actAs($unlocked->user);
+        $past = $this->postMine($unlocked->organization, ['starts_on' => '2027-01-18', 'ends_on' => '2027-01-19']);
+        $pastRemoved = $this->deleteMine($unlocked->organization, (string) $past->json('data.id'));
+
+        // Assert
+        $open->assertCreated();
+        $openRemoved->assertNoContent();
+        $past->assertCreated();
+        $pastRemoved->assertNoContent();
+        $this->assertSame(0, MemberDayOff::query()->count());
+    }
+
+    /**
+     * @return array<string, array{Role}>
+     */
+    public static function exemptRoles(): array
+    {
+        return ['owner' => [Role::Owner], 'admin' => [Role::Admin]];
+    }
+
+    #[DataProvider('exemptRoles')]
+    public function test_owner_and_admin_change_days_off_in_closed_months(Role $role): void
+    {
+        // Arrange: January is final; the employee had closed it too
+        $data = $this->createUserWithRole($role);
+        $this->closingSettings($data->organization);
+        $employee = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->closeMonth($employee, '2027-01-01');
+        $this->actAs($data->user);
+        $body = ['starts_on' => '2027-01-18', 'ends_on' => '2027-01-19'];
+
+        // Act: their own, then the employee's through the settings routes
+        $own = $this->postMine($data->organization, $body);
+        $ownList = $this->getMine($data->organization);
+        $ownRemoved = $this->deleteMine($data->organization, (string) $own->json('data.id'));
+        $theirs = $this->postAdmin($data->organization, $employee->getKey(), $body);
+        $theirList = $this->getAdmin($data->organization, $employee->getKey());
+        $theirsRemoved = $this->deleteAdmin($data->organization, $employee->getKey(), (string) $theirs->json('data.id'));
+
+        // Assert
+        $own->assertCreated();
+        $ownList->assertOk()->assertJsonPath('data.days_off.0.locked', false);
+        $ownRemoved->assertNoContent();
+        $theirs->assertCreated();
+        $theirList->assertOk();
+        $this->assertSame(['id', 'starts_on', 'ends_on', 'working_days'], array_keys((array) $theirList->json('data.days_off.0')));
+        $theirsRemoved->assertNoContent();
+        $this->assertSame(0, MemberDayOff::query()->count());
+    }
+
+    public function test_own_rows_say_whether_they_are_locked(): void
+    {
+        // Arrange: 3 March. January is final, February closed by the employee, March open. A colleague's
+        // closure of March is not the caller's
+        Carbon::setTestNow('2027-03-03 10:00:00');
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $this->closeMonth($data->member, '2027-02-01');
+        $colleague = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->closeMonth($colleague, '2027-03-01');
+        $this->dayOff($data->member, '2027-01-11', '2027-01-12');
+        $this->dayOff($data->member, '2027-02-08', '2027-02-09');
+        $this->dayOff($data->member, '2027-02-26', '2027-03-01');
+        $this->dayOff($data->member, '2027-03-15', '2027-03-16');
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert: a range that only reaches into a closed month is locked too
+        $response->assertOk();
+        $this->assertSame([true, true, true, false], array_column((array) $response->json('data.days_off'), 'locked'));
     }
 }

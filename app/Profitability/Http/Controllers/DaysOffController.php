@@ -11,6 +11,10 @@ use App\Models\User;
 use App\Profitability\Absence\AbsenceResolver;
 use App\Profitability\Absence\OverAllocationNotice;
 use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Closing\ClosedMonthGuard;
+use App\Profitability\Closing\ClosingCopy;
+use App\Profitability\Closing\ClosingSettings;
+use App\Profitability\Closing\MonthState;
 use App\Profitability\Enums\AbsenceOverrideKind;
 use App\Profitability\Http\Requests\DayOffRequest;
 use App\Profitability\Models\CalendarHoliday;
@@ -18,8 +22,10 @@ use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberAbsenceOverride;
 use App\Profitability\Models\MemberDayOff;
 use App\Profitability\Models\MemberHolidayCalendar;
+use App\Profitability\Models\MemberMonthClosure;
 use App\Profitability\Reporting\ConsumptionQuery;
 use App\Service\PermissionStore;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,6 +52,11 @@ use Illuminate\Validation\ValidationException;
  * The overlap check and the insert run under a per-member advisory lock, so two concurrent requests cannot
  * both store overlapping ranges.
  *
+ * Own days off are fixed in closed months (O-01): the /me routes refuse to add or remove a range that
+ * touches a month the caller closed, or one in review or final, unless the caller is Owner or Admin, and
+ * the /me list marks those rows `locked`. The admin routes are not restricted: they belong to Owner and
+ * Admin, so the rule lives in the /me actions and never in what both doors share.
+ *
  * A store answers with the months from the current month on that the new range leaves over-allocated
  * (OverAllocationNotice, D-04); assignments are never changed.
  *
@@ -63,6 +74,8 @@ class DaysOffController extends Controller
         private readonly PermissionStore $permissionStore,
         private readonly ConsumptionQuery $consumption,
         private readonly OverAllocationNotice $notice,
+        private readonly ClosingSettings $closing,
+        private readonly ClosedMonthGuard $guard,
     ) {}
 
     /**
@@ -84,7 +97,15 @@ class DaysOffController extends Controller
         $member = $this->ownMember($request, $organization);
 
         // Only now, with the caller's own member resolved, does the body count
-        return $this->storeFor($organization, $member, app(DayOffRequest::class));
+        $body = app(DayOffRequest::class);
+
+        // Judged on the range that would be stored; one without a weekday is left to storeFor to refuse
+        $normalized = AbsenceResolver::normalizeRange($body->startsOn(), $body->endsOn());
+        if ($normalized !== null) {
+            $this->assertOwnRangeCanChange($request, $organization, $member, $normalized[0], $normalized[1]);
+        }
+
+        return $this->storeFor($organization, $member, $body);
     }
 
     /**
@@ -93,6 +114,10 @@ class DaysOffController extends Controller
     public function destroyMine(Request $request, Organization $organization, string $dayOff): Response
     {
         $member = $this->ownMember($request, $organization);
+
+        // A range that is not the caller's is a 404 before any month is looked at
+        $row = $this->findDayOff($organization, $member, $dayOff);
+        $this->assertOwnRangeCanChange($request, $organization, $member, $row->starts_on->format('Y-m-d'), $row->ends_on->format('Y-m-d'));
 
         return $this->destroyFor($organization, $member, $dayOff);
     }
@@ -206,9 +231,25 @@ class DaysOffController extends Controller
             ];
         }
 
+        $rows = array_map(fn (MemberDayOff $row): array => $this->dayOffRow($row, $holidaySet), $daysOff);
+        if ($self) {
+            // One read of the closing calendar and closures for all the rows
+            $fixed = $rows === [] ? [] : $this->fixedMonths(
+                $request,
+                $organization,
+                $member,
+                min(array_column($rows, 'starts_on')),
+                max(array_column($rows, 'ends_on')),
+            );
+            $rows = array_map(fn (array $row): array => [
+                ...$row,
+                'locked' => $this->touches($row['starts_on'], $row['ends_on'], $fixed),
+            ], $rows);
+        }
+
         $data = [
             'calendar' => $calendar === null ? null : ['id' => $calendar->getKey(), 'name' => $calendar->name],
-            'days_off' => array_map(fn (MemberDayOff $row): array => $this->dayOffRow($row, $holidaySet), $daysOff),
+            'days_off' => $rows,
         ];
         if ($self) {
             // The Admin's extra days off, read-only for the employee: no id, never the note (D-07, D-11)
@@ -279,15 +320,94 @@ class DaysOffController extends Controller
 
     private function destroyFor(Organization $organization, Member $member, string $dayOff): Response
     {
+        $this->findDayOff($organization, $member, $dayOff)->delete();
+
+        return response()->noContent();
+    }
+
+    /**
+     * One range of the member; anything else is a plain 404.
+     */
+    private function findDayOff(Organization $organization, Member $member, string $dayOff): MemberDayOff
+    {
         /** @var MemberDayOff $row */
         $row = MemberDayOff::query()
             ->where('organization_id', '=', $organization->getKey())
             ->where('member_id', '=', $member->getKey())
             ->whereKey($dayOff)
             ->firstOrFail();
-        $row->delete();
 
-        return response()->noContent();
+        return $row;
+    }
+
+    /**
+     * Refuses a change of the caller's own days off that touches a fixed month, naming the first one.
+     *
+     * @throws ValidationException
+     */
+    private function assertOwnRangeCanChange(Request $request, Organization $organization, Member $member, string $from, string $to): void
+    {
+        $fixed = $this->fixedMonths($request, $organization, $member, $from, $to);
+        if ($fixed !== []) {
+            throw ValidationException::withMessages([
+                'starts_on' => [ClosingCopy::text('profitability.days_off.errors.month_closed', [
+                    'month' => ClosingCopy::month($fixed[0]),
+                ])],
+            ]);
+        }
+    }
+
+    /**
+     * The months between two dates in which the caller's own days off are fixed (O-01): closed by them, in
+     * review or final. None for Owner and Admin, whom the closing locks exempt.
+     *
+     * @return list<string> months (Y-m-01), oldest first
+     */
+    private function fixedMonths(Request $request, Organization $organization, Member $member, string $from, string $to): array
+    {
+        $user = $request->user();
+        assert($user instanceof User);
+        if ($this->guard->isExempt($organization, $user)) {
+            return [];
+        }
+
+        $first = substr($from, 0, 7).'-01';
+        $last = substr($to, 0, 7).'-01';
+        $calendar = $this->closing->calendarFor($organization->getKey());
+        $today = $this->closing->today();
+        $closed = MemberMonthClosure::query()
+            ->where('organization_id', '=', $organization->getKey())
+            ->where('member_id', '=', $member->getKey())
+            ->whereBetween('month', [$first, $last])
+            ->get(['month'])
+            ->map(static fn (MemberMonthClosure $closure): string => $closure->month->format('Y-m-d'))
+            ->all();
+
+        $fixed = [];
+        for ($month = $first; $month <= $last; $month = CarbonImmutable::parse($month, 'UTC')->addMonthNoOverflow()->format('Y-m-d')) {
+            $state = $calendar->state($month, $today, in_array($month, $closed, true));
+            if ($state !== null && $state !== MonthState::Open) {
+                $fixed[] = $month;
+            }
+        }
+
+        return $fixed;
+    }
+
+    /**
+     * Whether a range has days in any of the months.
+     *
+     * @param  list<string>  $months  months (Y-m-01)
+     */
+    private function touches(string $from, string $to, array $months): bool
+    {
+        foreach ($months as $month) {
+            if ($month <= $to && substr($from, 0, 7).'-01' <= $month) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
