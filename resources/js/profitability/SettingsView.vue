@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AbsenceProjectsCard from './AbsenceProjectsCard.vue';
+import ClosingSettingsCard from './ClosingSettingsCard.vue';
 import HolidayCalendarsCard from './HolidayCalendarsCard.vue';
 import ManagersSettingsCard from './ManagersSettingsCard.vue';
 import PeopleSettingsCard from './PeopleSettingsCard.vue';
@@ -8,7 +9,8 @@ import PeopleSettingsCard from './PeopleSettingsCard.vue';
 // its `*View.vue` name and renders it only when the server lists the `settings` view, which it does
 // for Owner and Admin alone; every endpoint behind it answers 404 to any other scope. People comes
 // first: rows without a cost or working week are the focal point of the view. Holiday calendars
-// (Phase 9, D-05) follow it, because each person is assigned one in the People table above.
+// (Phase 9, D-05) follow it, because each person is assigned one in the People table above. Month
+// closing (Phase 9.1) comes last: it is set once and rarely changed.
 </script>
 
 <template>
@@ -17,5 +19,6 @@ import PeopleSettingsCard from './PeopleSettingsCard.vue';
         <HolidayCalendarsCard />
         <ManagersSettingsCard />
         <AbsenceProjectsCard />
+        <ClosingSettingsCard />
     </div>
 </template>
