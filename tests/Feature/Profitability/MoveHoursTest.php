@@ -42,6 +42,7 @@ use App\Profitability\TimeEntries\EnforceBillableOnBillableProject;
 use App\Service\DeletionService;
 use App\Service\MemberService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -280,6 +281,37 @@ class MoveHoursTest extends TestCaseWithDatabase
                 'moved_by_user_id' => $data->user->getKey(),
             ]);
         }
+    }
+
+    public function test_a_month_of_very_many_entries_moves_in_one_request(): void
+    {
+        // Arrange: 501 entries of a quarter of an hour, copied from the first one
+        $data = $this->fixture();
+        $start = Carbon::parse('2027-01-04 08:00:00', 'UTC');
+        $row = $this->fresh($this->workEntry($data->member, $data->x, $start->format('Y-m-d H:i:s'), 900))->getAttributes();
+        $rows = [];
+        for ($i = 1; $i <= 500; $i++) {
+            $rows[] = [
+                ...$row,
+                'id' => (string) Str::uuid(),
+                'start' => $start->copy()->addMinutes(30 * $i)->format('Y-m-d H:i:s'),
+                'end' => $start->copy()->addMinutes(30 * $i + 15)->format('Y-m-d H:i:s'),
+            ];
+        }
+        TimeEntry::query()->insert($rows);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$row['id'], ...array_column($rows, 'id')],
+            'project_id' => $data->y->getKey(),
+        ]);
+
+        // Assert
+        $response->assertNoContent();
+        $this->assertSame(0, $this->secondsOn($data->member, $data->x));
+        $this->assertSame(501 * 900, $this->secondsOn($data->member, $data->y));
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 501);
     }
 
     /**

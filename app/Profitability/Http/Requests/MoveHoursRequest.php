@@ -17,8 +17,11 @@ use Illuminate\Validation\Rule;
  */
 class MoveHoursRequest extends FormRequest
 {
-    /** The most entries one request moves. */
-    public const int MAX_ENTRIES = 500;
+    /**
+     * The most entries one request moves: more than one per quarter of an hour, day and night, in the
+     * longest month (2976), so "select all" of any real month fits. The dialog has no limit of its own.
+     */
+    public const int MAX_ENTRIES = 3000;
 
     public function authorize(): bool
     {
