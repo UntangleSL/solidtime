@@ -24,6 +24,7 @@ use App\Profitability\Http\Controllers\MyAssignmentsController;
 use App\Profitability\Http\Controllers\OccupancyViewController;
 use App\Profitability\Http\Controllers\PersonAllocationsController;
 use App\Profitability\Http\Controllers\ProjectAllocationsController;
+use App\Profitability\Http\Controllers\ProjectMonthReviewController;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\ClientAccountManager;
 use App\Profitability\Models\ClosingSetting;
@@ -73,6 +74,7 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(MonthClosingController::class)]
 #[CoversClass(MoveHoursController::class)]
 #[CoversClass(ClosingSettingsController::class)]
+#[CoversClass(ProjectMonthReviewController::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -146,9 +148,9 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     private const string PROJECT_B = 'Quokka Rebrand';
 
     /**
-     * Every route of the ten planning controllers (31 routes; the per-person allocations of the
-     * Occupancy panel joined on 2026-12-03, the caller's own months, "Move hours" and the month closing
-     * settings with Phase 9.1): method, route parameters (route parameter => fixture
+     * Every route of the eleven planning controllers (32 routes; the per-person allocations of the
+     * Occupancy panel joined on 2026-12-03, the caller's own months, "Move hours", the month closing
+     * settings and the month review of a project with Phase 9.1): method, route parameters (route parameter => fixture
      * key; `{memberId}`, never `{member}`), body (a key of validBody() or null) and the expected status
      * per scope ('ok' is the route's `success` status). A new Phase 9 route must get a row here
      * (test_every_planning_route_is_in_the_matrix). Never weaken an expectation to make it pass: a
@@ -301,6 +303,14 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'params' => ['organization' => 'organization', 'project' => 'project_a'],
             'body' => 'allocation',
             'success' => 204,
+            'expect' => self::PLANNERS,
+        ],
+        'profitability.projects.month_review' => [
+            'method' => 'GET',
+            // `month` is no segment of the path: it travels as the query string
+            'params' => ['organization' => 'organization', 'project' => 'project_a', 'month' => 'review_month'],
+            'body' => null,
+            'success' => 200,
             'expect' => self::PLANNERS,
         ],
         'profitability.views.occupancy' => [
@@ -489,6 +499,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
                 'employee_member' => (string) $employee->member->getKey(),
                 // The current month: open, so every member can close and reopen their own
                 'month' => '2027-03',
+                // February 2027 is in its project review
+                'review_month' => '2027-02',
                 'move_entry' => (string) $entry->getKey(),
                 'move_target' => (string) $moveTarget->getKey(),
             ],
@@ -713,7 +725,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         // Assert: a new route of a Phase 9 controller breaks this equality until it gets a MATRIX row; a
         // route of any other profitability controller breaks AuthorizationMatrixTest's canary instead
         $this->assertSame($expected, $names, 'A new Phase 9 route needs a MATRIX row with its status for every scope');
-        $this->assertCount(31, $names);
+        $this->assertCount(32, $names);
         foreach (AuthorizationMatrixTest::PLANNING_CONTROLLERS as $controller) {
             $this->assertArrayHasKey($controller, $served, $controller.' serves no route');
         }

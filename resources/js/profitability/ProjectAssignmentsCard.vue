@@ -50,6 +50,7 @@ import {
     WINDOW_SIZE,
     windowLabel,
 } from './monthWindow';
+import ProjectMonthReview from './ProjectMonthReview.vue';
 import {
     cellErrorsFrom422,
     isNotFound,
@@ -987,5 +988,7 @@ const FOOT_LABEL = `${CELL} sticky left-0 z-10 bg-card-background text-sm text-t
                 </div>
             </div>
         </Card>
+        <!-- Actual hours, also while editing: they are what the manager rebalances from -->
+        <ProjectMonthReview :project-id="projectId" />
     </MainContainer>
 </template>

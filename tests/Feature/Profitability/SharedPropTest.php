@@ -164,7 +164,12 @@ class SharedPropTest extends TestCaseWithDatabase
         $this->assertSame([
             'summary_url' => $organizationUrl.'/projects/'.$project->getKey().'/summary',
             'assignments_url' => $organizationUrl.'/projects/'.$project->getKey().'/assignments',
+            'month_review_url' => $organizationUrl.'/projects/'.$project->getKey().'/month-review',
         ], $prop['project']);
+        $this->assertSame(route('profitability.projects.month_review', [
+            'organization' => $data->organization->getKey(),
+            'project' => $project->getKey(),
+        ]), $prop['project']['month_review_url']);
         // The URL the client fetches is exactly the named summary route
         $this->assertSame(route('profitability.projects.summary', [
             'organization' => $data->organization->getKey(),
@@ -309,6 +314,7 @@ class SharedPropTest extends TestCaseWithDatabase
         $this->assertSame([
             'summary_url' => $projectUrl.'/summary',
             'assignments_url' => $projectUrl.'/assignments',
+            'month_review_url' => $projectUrl.'/month-review',
         ], $prop['project']);
         $labels = $prop['labels'];
         $this->assertIsArray($labels);

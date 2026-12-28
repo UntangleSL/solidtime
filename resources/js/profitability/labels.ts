@@ -25,8 +25,8 @@ export type ProfitabilityView = 'projects' | 'clients' | 'people' | 'occupancy' 
  * The shared prop (ShareProfitabilityInertiaData). Without scope it is exactly `{ enabled: false }`;
  * on a project page the user may view it adds `organization_url`, `project.summary_url` and the full
  * label tree (the `money` group only with money, `admin` only for Owner/Admin, `assignments` and
- * `occupancy` only for scopes that may view occupancy), plus the project's allocations URL when the
- * scope may edit that project's allocations (D-03).
+ * `occupancy` only for scopes that may view occupancy), plus the project's allocations and month
+ * review URLs when the scope may edit that project's allocations (D-03).
  */
 export interface ProfitabilitySharedProps {
     enabled: boolean;
@@ -37,6 +37,7 @@ export interface ProfitabilitySharedProps {
     project?: {
         summary_url?: string;
         assignments_url?: string;
+        month_review_url?: string;
     };
 }
 

@@ -118,6 +118,39 @@ class LoggedHoursQuery
     }
 
     /**
+     * Logged seconds of one project per member over a local date range. Members without logged time are
+     * absent, and an absence project has none.
+     *
+     * @param  CarbonImmutable  $fromDate  first local date counted (inclusive)
+     * @param  CarbonImmutable  $toDate  last local date counted (inclusive)
+     * @param  list<string>  $absenceProjectIds
+     * @return array<string, int> member id => seconds
+     */
+    public function byMemberForProject(
+        string $organizationId,
+        string $projectId,
+        CarbonImmutable $fromDate,
+        CarbonImmutable $toDate,
+        CarbonImmutable $now,
+        array $absenceProjectIds,
+    ): array {
+        $rows = $this->baseQuery($organizationId, $fromDate, $toDate, $absenceProjectIds)
+            ->select('member_id')
+            ->selectRaw('round(sum('.$this->durationSql().')) as seconds', [$this->nowBinding($now)])
+            ->where('project_id', '=', $projectId)
+            ->groupBy('member_id')
+            ->get();
+
+        $result = [];
+        foreach ($rows as $row) {
+            /** @var object{member_id: string, seconds: int|float|string|null} $row */
+            $result[(string) $row->member_id] = max(0, (int) $row->seconds);
+        }
+
+        return $result;
+    }
+
+    /**
      * Work entries of the organization on a project that is not an absence project, whose start falls
      * inside the local date range (UTC bounds, so the organization/start index serves the range scan).
      *

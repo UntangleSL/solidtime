@@ -247,6 +247,30 @@ describe('ProjectAssignmentsCard', () => {
         document.body.innerHTML = '';
     });
 
+    it('renders the month review under the assignments, also when nobody is assigned', async () => {
+        const reviewUrl = ASSIGNMENTS_URL.replace(/assignments$/, 'month-review');
+        share({ assignments_url: ASSIGNMENTS_URL, month_review_url: reviewUrl });
+        const assignments = payload({ people: [] });
+        axiosGet.mockImplementation(async (url) =>
+            url === reviewUrl
+                ? {
+                      data: {
+                          data: { month: '2027-02-01', state: null, people: [] },
+                          meta: { default_month: '2027-02-01', current_month: '2027-03-01' },
+                      },
+                  }
+                : assignments
+        );
+        mountCard();
+        await settle();
+
+        const card = query('profitability-assignments-card')!;
+        expect(query('profitability-assignments-empty')).not.toBeNull();
+        expect(
+            card.querySelector('[data-testid="profitability-month-review-empty"]')
+        ).not.toBeNull();
+    });
+
     it('renders nothing and sends no request without an assignments URL', async () => {
         share({ summary_url: 'https://app.example.test/summary' });
         mountCard();

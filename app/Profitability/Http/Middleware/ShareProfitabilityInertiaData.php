@@ -25,8 +25,8 @@ use Symfony\Component\HttpFoundation\Response;
  *   label only.
  * - On the project page, only when the route project belongs to the current organization and the
  *   scope may view it: `organization_url`, `project.summary_url` and the label tree, plus
- *   `project.assignments_url` only when the scope may edit that project's allocations (Owner, Admin,
- *   project manager of the project; D-03).
+ *   `project.assignments_url` and the month review URL only when the scope may edit that project's
+ *   allocations (Owner, Admin, project manager of the project; D-03).
  * - On the profitability page: `organization_url` and the label tree.
  *
  * The label tree holds the `money` group only for scopes with money and the `admin` group only for
@@ -88,6 +88,7 @@ class ShareProfitabilityInertiaData
                     ];
                     if ($scope->canEditAllocations($project)) {
                         $data['project']['assignments_url'] = $projectUrl.'/assignments';
+                        $data['project']['month_review_url'] = $projectUrl.'/month-review';
                     }
                     $data['labels'] = $this->labels($scope);
                 }
