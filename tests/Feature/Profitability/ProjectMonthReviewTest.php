@@ -38,6 +38,7 @@ use App\Profitability\Reporting\ConsumptionQuery;
 use App\Profitability\Reporting\LoggedHoursQuery;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Passport;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
@@ -558,6 +559,33 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
             $this->line($ana, 'in', null, 2 * self::HOUR),
             $this->line($ana, 'out', null, self::HOUR),
         ], $response->json('data.moves'));
+    }
+
+    public function test_a_deleted_project_is_another_project_and_not_time_without_one(): void
+    {
+        // Arrange: all the time left X, so core lets the Owner delete it
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $x = $this->project($data->organization, 'Project X');
+        $this->moved($ana->member, $x, $data->project, 8 * self::HOUR);
+        $this->moved($ana->member, null, $data->project, 2 * self::HOUR);
+        $this->moved($ana->member, $data->project, $x, self::HOUR);
+        Passport::actingAs($data->owner);
+        $this->deleteJson(route('api.v1.projects.destroy', [$data->organization->getKey(), $x->getKey()]))->assertNoContent();
+
+        // Act: even the Owner, who sees every project
+        $response = $this->review($data->organization, $data->owner, $data->project, '2027-02');
+
+        // Assert
+        $response->assertOk();
+        $this->assertDatabaseMissing(Project::class, ['id' => $x->getKey()]);
+        $this->assertSame([
+            $this->line($ana, 'in', null, 2 * self::HOUR),
+            $this->line($ana, 'in', null, 8 * self::HOUR, hidden: true),
+            $this->line($ana, 'out', null, self::HOUR, hidden: true),
+        ], $response->json('data.moves'));
+        $this->assertStringNotContainsString($x->getKey(), (string) $response->getContent());
     }
 
     /**

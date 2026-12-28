@@ -164,8 +164,9 @@ class ProjectMonthReviewService
     /**
      * Hours of the month that changed project after their person's close, into or out of this project
      * (P-03): one line per person, direction, other project and local day of the change, latest first.
-     * The other project's name only when the caller may view it, never its id (O-03); the unseen projects
-     * of one person, direction and day share one line, so the lines do not tell them apart.
+     * The other project's name only when the caller may view it, never its id (O-03). A deleted project
+     * counts as one the caller may not view, not as time without a project. The unseen projects of one
+     * person, direction and day share one line, so the lines do not tell them apart.
      *
      * @return list<MoveRow>
      */

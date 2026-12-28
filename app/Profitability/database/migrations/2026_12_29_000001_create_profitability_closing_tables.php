@@ -23,8 +23,8 @@ return new class extends Migration
      * The closing family of the profitability module (Phase 9.1): from which month an organization's
      * months lock, how long closing and review take, who closed a month early, and which hours were moved
      * to another project after closing. Month states are derived from dates and never stored. Additive and
-     * fork-owned: no core table is changed. The foreign keys cascade or null in the database because core
-     * deletes members, projects, users and organizations in bulk without Eloquent events.
+     * fork-owned: no core table is changed. The foreign keys cascade or null in the database, so core
+     * can delete members, users and organizations without knowing about the module.
      *
      * Every organization that exists at release starts locking from January 2027, or from the month of the
      * release if that is later (P-09). An organization without a settings row has no locks.
@@ -103,18 +103,9 @@ return new class extends Migration
             $table->date('month');
             // No foreign key: the record of a move outlives the entry
             $table->uuid('time_entry_id')->nullable();
+            // No foreign keys either: null means "no project", which a deleted project must not become
             $table->uuid('from_project_id')->nullable();
-            $table->foreign('from_project_id')
-                ->references('id')
-                ->on('projects')
-                ->nullOnDelete()
-                ->cascadeOnUpdate();
             $table->uuid('to_project_id')->nullable();
-            $table->foreign('to_project_id')
-                ->references('id')
-                ->on('projects')
-                ->nullOnDelete()
-                ->cascadeOnUpdate();
             $table->unsignedInteger('seconds');
             $table->uuid('moved_by_user_id')->nullable();
             $table->foreign('moved_by_user_id')

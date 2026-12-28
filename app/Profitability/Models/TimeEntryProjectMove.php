@@ -15,8 +15,9 @@ use Illuminate\Support\Carbon;
 
 /**
  * Hours moved to another project after the person's month closed (P-03), so the managers of both
- * projects see the change. Kept here because core's audit trail is off by default. time_entry_id has no
- * foreign key: the record outlives the entry.
+ * projects see the change. Kept here because core's audit trail is off by default. The entry and the two
+ * projects have no foreign key: the record outlives them. A null project means the time had none; the id
+ * of a deleted project stays and its relation is null.
  *
  * organization_id is set by code from the route organization, never from request input.
  *
