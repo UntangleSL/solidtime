@@ -380,6 +380,18 @@ return [
         'try_again' => 'Reintentar',
     ],
 
+    'closing' => [
+        'errors' => [
+            'closed' => 'Has cerrado :month. Reábrelo en tu panel para cambiar su tiempo.',
+            'review' => ':month está cerrado. Solo puedes mover sus horas a otro proyecto, desde tu panel.',
+            'final' => ':month es definitivo. Pide a un propietario o administrador que lo cambie.',
+            'other_person' => ':month está cerrado para esta persona. Pídele que mueva las horas, o habla con un propietario o administrador.',
+            'bulk' => 'No se ha modificado nada: parte de este tiempo es de :month, que está cerrado. Quítalo de la selección e inténtalo de nuevo.',
+            'absence_project' => 'En un mes cerrado no se pueden mover horas a un proyecto de ausencia ni desde él. Pídelo a un propietario o administrador.',
+            'needs_project' => ':month está cerrado, así que sus horas necesitan un proyecto. Elige otro proyecto.',
+        ],
+    ],
+
     // Solo para quien ve importes (Owner/Admin, responsables de cuenta)
     'money' => [
         'kpi' => [

@@ -386,6 +386,18 @@ return [
         'try_again' => 'Try again',
     ],
 
+    'closing' => [
+        'errors' => [
+            'closed' => 'You closed :month. Reopen it on your Dashboard to change its time.',
+            'review' => ':month is closed. You can only move its hours to another project, from your Dashboard.',
+            'final' => ':month is final. Ask an Owner or Admin to change it.',
+            'other_person' => ':month is closed for this person. Ask them to move the hours, or ask an Owner or Admin.',
+            'bulk' => 'Nothing was changed: some of this time is in :month, which is closed. Leave it out and try again.',
+            'absence_project' => 'In a closed month, hours can\'t move to or from an absence project. Ask an Owner or Admin.',
+            'needs_project' => ':month is closed, so its hours need a project. Choose another project instead.',
+        ],
+    ],
+
     // Scopes with money only (Owner/Admin, account managers)
     'money' => [
         'kpi' => [

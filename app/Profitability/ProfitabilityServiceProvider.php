@@ -7,6 +7,7 @@ namespace App\Profitability;
 use App\Models\Project;
 use App\Models\TimeEntry;
 use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Closing\ClosedMonthGuard;
 use App\Profitability\Console\RenewPeriodsCommand;
 use App\Profitability\Console\ReportNonBillableCommand;
 use App\Profitability\Http\Middleware\ShareProfitabilityInertiaData;
@@ -55,6 +56,16 @@ class ProfitabilityServiceProvider extends ServiceProvider
         // of them end in TimeEntry::save(). Resolved per event so no state outlives an Octane request.
         TimeEntry::saving(static function (TimeEntry $entry): void {
             app(EnforceBillableOnBillableProject::class)->handle($entry);
+        });
+
+        // Phase 9.1 D-03: closed months lock, for every write path that ends in save() or delete(). The
+        // saving listener is registered after the billable one, so it judges the entry as it will be
+        // stored. Resolved per event, like above.
+        TimeEntry::saving(static function (TimeEntry $entry): void {
+            app(ClosedMonthGuard::class)->saving($entry);
+        });
+        TimeEntry::deleting(static function (TimeEntry $entry): void {
+            app(ClosedMonthGuard::class)->deleting($entry);
         });
 
         // D-18: archiving a project pauses its contract's renewal, un-archiving resumes it from the current
