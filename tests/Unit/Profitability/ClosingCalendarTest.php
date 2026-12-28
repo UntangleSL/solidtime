@@ -142,4 +142,33 @@ class ClosingCalendarTest extends TestCase
             );
         }
     }
+
+    public function test_ended_months_in_play_are_the_ones_before_the_current_month_that_are_not_final(): void
+    {
+        $calendar = $this->calendar();
+
+        // 1 March: February is open until the 7th, January is in review until the 2nd
+        $this->assertSame(['2027-02-01', self::JANUARY], $calendar->endedMonthsInPlay('2027-03-01', '2027-03-01'));
+        $this->assertSame(['2027-02-01', self::JANUARY], $calendar->endedMonthsInPlay('2027-03-01', '2027-03-02'));
+        $this->assertSame(['2027-02-01'], $calendar->endedMonthsInPlay('2027-03-01', '2027-03-03'));
+    }
+
+    public function test_ended_months_in_play_never_reach_before_the_first_locked_month(): void
+    {
+        $this->assertSame([self::JANUARY], $this->calendar()->endedMonthsInPlay('2027-02-01', '2027-02-02'));
+        $this->assertSame([], $this->calendar()->endedMonthsInPlay(self::JANUARY, '2027-01-15'));
+        $this->assertSame([], $this->calendar(null)->endedMonthsInPlay('2027-03-01', '2027-03-01'));
+    }
+
+    public function test_ended_months_in_play_cross_the_year_newest_first(): void
+    {
+        $calendar = $this->calendar(self::JANUARY, [
+            ['from_month' => self::JANUARY, 'close_days' => 28, 'review_days' => 90],
+        ]);
+
+        $this->assertSame(
+            ['2027-12-01', '2027-11-01', '2027-10-01', '2027-09-01'],
+            $calendar->endedMonthsInPlay('2028-01-01', '2028-01-15'),
+        );
+    }
 }

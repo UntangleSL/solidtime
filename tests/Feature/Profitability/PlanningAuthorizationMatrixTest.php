@@ -17,12 +17,14 @@ use App\Profitability\Enums\AbsenceOverrideKind;
 use App\Profitability\Http\Controllers\AbsenceOverridesController;
 use App\Profitability\Http\Controllers\DaysOffController;
 use App\Profitability\Http\Controllers\HolidayCalendarsController;
+use App\Profitability\Http\Controllers\MonthClosingController;
 use App\Profitability\Http\Controllers\MyAssignmentsController;
 use App\Profitability\Http\Controllers\OccupancyViewController;
 use App\Profitability\Http\Controllers\PersonAllocationsController;
 use App\Profitability\Http\Controllers\ProjectAllocationsController;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\ClientAccountManager;
+use App\Profitability\Models\ClosingSetting;
 use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberAbsenceOverride;
 use App\Profitability\Models\MemberDayOff;
@@ -44,11 +46,11 @@ use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCaseWithDatabase;
 
 /**
- * Every Phase 9 route against every scope (D-03, D-09, D-10, Phase 8 D-16): Owner and Admin reach the
+ * Every Phase 9 and 9.1 planning route against every scope (D-03, D-09, D-10, Phase 8 D-16): Owner and Admin reach the
  * holiday calendars, the days off and overrides of any person, the allocations of every project, the
  * Occupancy view and its per-person allocations panel; the project manager of PA reaches PA's allocations,
  * the Occupancy view and the per-person panel (editing PA only); every member
- * reaches their own assignments and days off; everyone else gets a plain 404. AuthorizationMatrixTest
+ * reaches their own assignments, days off and months; everyone else gets a plain 404. AuthorizationMatrixTest
  * covers the Phase 8 routes; PLANNING_CONTROLLERS decides which routes belong here, so together the two
  * matrices cover every route of a profitability controller.
  *
@@ -65,6 +67,7 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(OccupancyViewController::class)]
 #[CoversClass(MyAssignmentsController::class)]
 #[CoversClass(PersonAllocationsController::class)]
+#[CoversClass(MonthClosingController::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -77,6 +80,7 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(ProjectContract::class)]
 #[UsesClass(ProjectManager::class)]
 #[UsesClass(ClientAccountManager::class)]
+#[UsesClass(ClosingSetting::class)]
 #[UsesClass(PeriodMaterializer::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
 class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
@@ -137,8 +141,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     private const string PROJECT_B = 'Quokka Rebrand';
 
     /**
-     * Every route of the seven Phase 9 controllers (23 routes; the per-person allocations of the Occupancy
-     * panel joined on 2026-12-03): method, route parameters (route parameter => fixture
+     * Every route of the eight planning controllers (27 routes; the per-person allocations of the
+     * Occupancy panel joined on 2026-12-03, the caller's own months with Phase 9.1): method, route parameters (route parameter => fixture
      * key; `{memberId}`, never `{member}`), body (a key of validBody() or null) and the expected status
      * per scope ('ok' is the route's `success` status). A new Phase 9 route must get a row here
      * (test_every_planning_route_is_in_the_matrix). Never weaken an expectation to make it pass: a
@@ -307,6 +311,34 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'success' => 200,
             'expect' => self::EVERY_MEMBER,
         ],
+        'profitability.me.months' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::EVERY_MEMBER,
+        ],
+        'profitability.me.months.show' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization', 'month' => 'month'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::EVERY_MEMBER,
+        ],
+        'profitability.me.months.close' => [
+            'method' => 'POST',
+            'params' => ['organization' => 'organization', 'month' => 'month'],
+            'body' => null,
+            'success' => 204,
+            'expect' => self::EVERY_MEMBER,
+        ],
+        'profitability.me.months.reopen' => [
+            'method' => 'DELETE',
+            'params' => ['organization' => 'organization', 'month' => 'month'],
+            'body' => null,
+            'success' => 204,
+            'expect' => self::EVERY_MEMBER,
+        ],
     ];
 
     /** Money must be absent, not null: no key at any depth may match this (keys only, never values). */
@@ -327,7 +359,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
 
     /**
      * One organization with client A (billable project PA under a monthly contract) and client B (project
-     * PB), a holiday calendar with one holiday followed by the employee, a day off and an extra day off
+     * PB), closing settings from January 2027, a holiday calendar with one holiday followed by the employee, a day off and an extra day off
      * with a note of the employee, a 40 h working week of the employee, allocations of the employee on PA
      * and PB this month, and the seven callers.
      *
@@ -354,6 +386,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         $projectA = Project::factory()->forOrganization($organization)->forClient($clientA)->billable()->create(['name' => 'PA']);
         $projectB = Project::factory()->forOrganization($organization)->forClient($clientB)->billable()->create(['name' => self::PROJECT_B]);
         $this->contract($projectA);
+        $this->closingSettings($organization);
 
         $this->assignProjectManager($projectA, $projectManager->member);
         $this->assignAccountManager($clientA, $accountManager->member);
@@ -418,6 +451,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
                 'override' => (string) $override->getKey(),
                 'project_manager_member' => (string) $projectManager->member->getKey(),
                 'employee_member' => (string) $employee->member->getKey(),
+                // The current month: open, so every member can close and reopen their own
+                'month' => '2027-03',
             ],
         ];
     }
@@ -452,6 +487,12 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         ])->save();
         $this->app->make(PeriodMaterializer::class)
             ->ensureThrough($contract, CarbonImmutable::createFromFormat('!Y-m-d', '2027-03-10', 'UTC') ?: CarbonImmutable::now());
+    }
+
+    private function closingSettings(Organization $organization): void
+    {
+        $setting = new ClosingSetting(['first_locked_month' => '2027-01-01']);
+        $setting->forceFill(['organization_id' => $organization->getKey()])->save();
     }
 
     private function assignProjectManager(Project $project, Member $member): void
@@ -630,7 +671,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         // Assert: a new route of a Phase 9 controller breaks this equality until it gets a MATRIX row; a
         // route of any other profitability controller breaks AuthorizationMatrixTest's canary instead
         $this->assertSame($expected, $names, 'A new Phase 9 route needs a MATRIX row with its status for every scope');
-        $this->assertCount(23, $names);
+        $this->assertCount(27, $names);
         foreach (AuthorizationMatrixTest::PLANNING_CONTROLLERS as $controller) {
             $this->assertArrayHasKey($controller, $served, $controller.' serves no route');
         }

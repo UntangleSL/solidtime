@@ -258,6 +258,7 @@ class SharedPropTest extends TestCaseWithDatabase
         $this->assertSame([
             'my_assignments' => $organizationUrl.'/me/assignments',
             'days_off' => $organizationUrl.'/me/days-off',
+            'my_months' => $organizationUrl.'/me/months',
         ], $workPlanning['urls']);
         $labels = $workPlanning['labels'];
         $this->assertIsArray($labels);
@@ -388,6 +389,7 @@ class SharedPropTest extends TestCaseWithDatabase
             'urls' => [
                 'my_assignments' => $organizationUrl.'/me/assignments',
                 'days_off' => $organizationUrl.'/me/days-off',
+                'my_months' => $organizationUrl.'/me/months',
             ],
         ], $prop);
     }

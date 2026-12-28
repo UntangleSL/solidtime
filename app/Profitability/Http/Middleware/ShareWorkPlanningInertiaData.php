@@ -17,13 +17,13 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Shares the `workPlanning` prop with every Inertia page (D-10, UI-D23).
  *
- * Every member reads their own assignments and manages their own days off, including members without
- * any Profitability scope. That copy and those URLs travel here, in a prop of their own, so the
+ * Every member reads their own assignments, closes their own months and manages their own days off,
+ * including members without any Profitability scope. That copy and those URLs travel here, in a prop of their own, so the
  * `profitability` prop stays exactly `['enabled' => false]` for them (Phase 8 invariant).
  *
  * - No signed-in user, no current organization, no membership or a placeholder member: exactly
  *   `['enabled' => false]`, nothing else.
- * - Every other member, on every page: `enabled` and `urls` (their own assignments and days off).
+ * - Every other member, on every page: `enabled` and `urls` (their own assignments, days off and months).
  * - On the Dashboard (the "My assignments" card) and on the profitability page (Owner/Admin open the
  *   days-off dialog from Settings): also `labels` with only the `my_assignments` and `days_off` groups.
  *
@@ -72,6 +72,7 @@ class ShareWorkPlanningInertiaData
                 'urls' => [
                     'my_assignments' => $organizationUrl.'/me/assignments',
                     'days_off' => $organizationUrl.'/me/days-off',
+                    'my_months' => $organizationUrl.'/me/months',
                 ],
             ];
 

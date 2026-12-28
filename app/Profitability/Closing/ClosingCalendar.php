@@ -71,6 +71,25 @@ final readonly class ClosingCalendar
     }
 
     /**
+     * The ended months a person can still see or act on, newest first: the months before the current one
+     * that the calendar applies to and that are not final. The walk back stops at the first month that is
+     * not, so it never goes before the first locked month.
+     *
+     * @return list<string>
+     */
+    public function endedMonthsInPlay(string $currentMonth, string $today): array
+    {
+        $months = [];
+        $month = self::date($currentMonth)->subMonthNoOverflow()->format('Y-m-d');
+        while ($this->appliesTo($month) && $this->state($month, $today) !== MonthState::Final) {
+            $months[] = $month;
+            $month = self::date($month)->subMonthNoOverflow()->format('Y-m-d');
+        }
+
+        return $months;
+    }
+
+    /**
      * Null when no lock applies to the month. The person's own closure only matters until the month
      * closes by itself.
      */
