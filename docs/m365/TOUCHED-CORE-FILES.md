@@ -1,4 +1,4 @@
-# Touched core files (Phase 2: Sign in with Microsoft, Phase 3: Outlook meetings, Phase 3.1: calendar UX polish, Phase 3.2: appearance, Phase 7: upstream merge and hardening, Phase 8: project hour budgets and profitability, Phase 9: people assignment and occupancy)
+# Touched core files (Phase 2: Sign in with Microsoft, Phase 3: Outlook meetings, Phase 3.1: calendar UX polish, Phase 3.2: appearance, Phase 7: upstream merge and hardening, Phase 8: project hour budgets and profitability, Phase 9: people assignment and occupancy, Phase 9.1: way of working)
 
 Ledger for upstream merges. The Phase 7 merge rehearsal (and every later `git merge upstream/main`)
 checks these files first. Everything else the fork adds lives in fork-owned paths (second table).
@@ -569,3 +569,71 @@ reported `resources/js/Pages/Dashboard.vue` as not in the ledger and `e2e/profit
 as not covered. With this section the check prints
 `ledger-check: OK (modified 44, added 804, conflicts 0)` against upstream `ec74a1d8`
 (merge base `d0f5e745`).
+
+## Phase 9.1 (Way of working: plan vs actual)
+
+Phase 9.1 extends the Phase 8 module, `app/Profitability/`; it adds no module, no provider and edits no
+core file. Month closing, moving hours, the month review and plan against actual live in the module,
+with four more web-group route files (`closing-months.php`, `closing-move.php`, `closing-settings.php`,
+`closing-review.php`, all under `app/Profitability/routes/`), loaded by the existing provider: session
+and CSRF, never under `api/`. No core route is added and `openapi.json` does not change.
+
+### Core files edited
+
+None.
+
+### Core files edited earlier and changed again
+
+| File | Change | Plan |
+| --- | --- | --- |
+| `lang/en/profitability.php`, `lang/es/profitability.php` | The Phase 9.1 copy (closed-month errors, my month, close and move dialogs, month review, closing settings, occupancy cells and team figures), with the same keys in both files (`ProfitabilityLangTest`); the tile label `occupancy.kpi.assigned` became "Assigned (team average)". Fork files since 08-02, so no upstream conflict is expected. | 09.1-01, 09.1-07 |
+| `e2e/profitability-people.spec.ts` | The last assertion of the Occupancy-tab test reads the assigned hours from the meter's value text: the cell now shows a share of the available hours. | 09.1-07 |
+
+### New files inside core directories
+
+| File | Content | Plan |
+| --- | --- | --- |
+| `e2e/profitability-closing.spec.ts` | Browser proofs of Phase 9.1: the Owner saves the closing rules and an employee closes, is refused a time entry and reopens; an employee moves part of an entry of last month and the target project's month review lists it; the employee and the project manager see no money. | 09.1-09 |
+
+### Fork-owned paths
+
+| Path | Phase 9.1 content |
+| --- | --- |
+| `app/Profitability/` | The closing tables (settings, lengths, month closures, project moves) in `2026_12_29_000001_create_profitability_closing_tables.php`, the `Closing/` calendar, guard and services, the closed-month exception, the `AtomicBulkTimeEntries` middleware, three new controllers and their requests, and the four `closing-*.php` route files. |
+| `resources/js/profitability/` | The month lines, close and move dialogs, month review, closing settings card and the plan against actual figures of Occupancy and the Dashboard card, with their API clients and Vitest specs. |
+| `tests/Feature/Profitability/` | Feature tests of the lock, the closing, move, settings and review routes, the support trait `Support/InteractsWithClosing.php` and the extended access matrices. |
+| `tests/Unit/Profitability/` | Unit tests of the closing calendar, missing hours and the split plan. |
+| `docs/deploy/CIERRE-DE-MES.md` | One-page owner note in Spanish: how a month closes, what each role does and what to prepare before the first close. |
+
+### Hot files deliberately not touched
+
+No Phase 9.1 commit edits these: `app/Models/TimeEntry.php`,
+`app/Http/Controllers/Api/V1/TimeEntryController.php`, `app/Http/Kernel.php`, `routes/web.php`,
+`routes/api.php`, `openapi.json`, `app/Service/PermissionStore.php`,
+`app/Http/Middleware/ShareInertiaData.php`, `resources/js/Pages/Dashboard.vue`,
+`resources/js/Pages/ProjectShow.vue` and `resources/js/packages/ui/src/Modal.vue`. The new screens sit
+inside the Phase 8 and Phase 9 cards that those pages already render.
+
+### Seams a merge must check
+
+The closed-month lock hangs on core behaviour that no core file of the fork shows. A merge can switch it
+off without a conflict, so check both after every upstream merge. `ClosedMonthLockTest` covers the write
+endpoints in CI.
+
+| Seam | What it depends on | If upstream changes it |
+| --- | --- | --- |
+| The `saving`, `deleting` and `updated` listeners of `TimeEntry`, registered in `app/Profitability/ProfitabilityServiceProvider.php` | Core writes and deletes time entries through Eloquent model events. | A write path moved to a query-builder insert, update or delete, or one that mutes model events, bypasses the lock (`saving`, `deleting`) and the record of moved hours (`updated`). Put it back on model writes or call `ClosedMonthGuard` from the new path. |
+| `app/Profitability/Http/Middleware/AtomicBulkTimeEntries.php`, pushed to the `api` group by the same provider | The route names `api.v1.time-entries.update-multiple` and `api.v1.time-entries.destroy-multiple`, the `api` middleware group, and a refusal ending as an answer of 400 or above. | With a renamed route a bulk request stops being all or nothing and can leave half a selection changed. Update the names in the middleware's `ROUTES`. |
+
+### Reconciliation (09.1-09)
+
+Checked against the real tree:
+`git diff --name-only 337f62cd HEAD -- . ':!app/Profitability' ':!resources/js/profitability' ':!tests/Feature/Profitability' ':!tests/Unit/Profitability' ':!docs' ':!.planning'`
+(base `337f62cd`, the parent of the first Phase 9.1 commit `bd40fa8e`) lists four paths. Each one has a
+row above: the fork language files `lang/en/profitability.php` and `lang/es/profitability.php`, the
+changed `e2e/profitability-people.spec.ts` and the new `e2e/profitability-closing.spec.ts`. No core file
+appears in the diff. Before this section, `sh tests/Tools/m365-merge/ledger-check.sh` reported
+`e2e/profitability-closing.spec.ts` as not covered. With this section the check prints
+`ledger-check: OK (modified 45, added 873, conflicts 11)` against upstream `b4ee40a3` (merge base
+`d0f5e745`). The eleven files that conflict in a merge preview all have a row from an earlier phase;
+Phase 9.1 touches none of them. Upstream still uses the two bulk route names above at that commit.
