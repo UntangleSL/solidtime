@@ -5,7 +5,8 @@ import { getCurrentOrganizationId } from '@/utils/useUser';
 import { isNotFound } from './summaryApi';
 
 // The project's month review (09.1-08, WORK-05, GET <month_review_url>?month=YYYY-MM): per person the
-// assigned and logged hours of one month and how firm they are. Project managers of the project, Owner
+// assigned and logged hours of one month, how firm they are and which hours moved after the close. The
+// server alone decides whether the other project of a move is named (O-03). Project managers of the project, Owner
 // and Admin; a web-group fork route through the global axios, never the generated API client. The server
 // picks the default month, derives the state and every date; nothing here compares a date with the
 // browser clock. Hours only, never money.
@@ -29,6 +30,20 @@ export interface ReviewPerson {
     elapsed_seconds: number | null;
 }
 
+/** Hours that changed project after the person's close, on this project's side. */
+export interface ReviewMove {
+    member_id: string;
+    name: string;
+    /** `in` came to this project, `out` left it. */
+    direction: 'in' | 'out';
+    /** The other project; null when there was none, or when the viewer may not see it (`hidden`). */
+    project_name: string | null;
+    hidden: boolean;
+    seconds: number;
+    /** `YYYY-MM-DD`, the day of the change. */
+    date: string;
+}
+
 export interface MonthReview {
     /** `YYYY-MM-01`. */
     month: string;
@@ -42,6 +57,8 @@ export interface MonthReview {
     final_from: string | null;
     /** By name. */
     people: ReviewPerson[];
+    /** Latest day first. */
+    moves: ReviewMove[];
 }
 
 export interface MonthReviewMeta {
@@ -97,6 +114,28 @@ function parsePerson(value: unknown): ReviewPerson | null {
     };
 }
 
+function parseMove(value: unknown): ReviewMove | null {
+    if (
+        !isRecord(value) ||
+        !isString(value.member_id) ||
+        !isString(value.name) ||
+        (value.direction !== 'in' && value.direction !== 'out') ||
+        !isNumber(value.seconds) ||
+        !isString(value.date)
+    ) {
+        return null;
+    }
+    return {
+        member_id: value.member_id,
+        name: value.name,
+        direction: value.direction,
+        project_name: stringOrNull(value.project_name),
+        hidden: value.hidden === true,
+        seconds: value.seconds,
+        date: value.date,
+    };
+}
+
 function parseState(value: unknown): ReviewState | null {
     return value === 'open' || value === 'review' || value === 'final' ? value : null;
 }
@@ -121,6 +160,7 @@ export function parseMonthReview(value: unknown): MonthReviewPayload | null {
             review_ends_on: stringOrNull(data.review_ends_on),
             final_from: stringOrNull(data.final_from),
             people: parseList(data.people, parsePerson),
+            moves: parseList(data.moves, parseMove),
         },
         meta: {
             default_month: meta.default_month,

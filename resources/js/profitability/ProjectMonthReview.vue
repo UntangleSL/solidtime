@@ -28,10 +28,16 @@ import { deviationOf, paceOf } from './closingMath';
 import { formatHours, formatHoursNumber, formatMonth } from './format';
 import { readQueryParam, replaceQueryParam, t, useProfitabilityProps } from './labels';
 import { monthKey, shiftWindow } from './monthWindow';
-import { isNotFound, useMonthReviewQuery, type ReviewPerson } from './monthReviewApi';
+import {
+    isNotFound,
+    useMonthReviewQuery,
+    type ReviewMove,
+    type ReviewPerson,
+} from './monthReviewApi';
 
 // "Month review" on the project page (WORK-05, UI-SPEC "Surface 3"), rendered under the assignments
-// card: per person what was assigned and what was logged, and how firm the month is. It exists only
+// card: per person what was assigned and what was logged, how firm the month is, and which hours moved
+// to or from the project after the close. It exists only
 // when the server shares `project.month_review_url` (project managers of the project, Owner, Admin)
 // and the endpoint answers; a 404 renders nothing. Read only: there is nothing here to change or
 // question hours, the manager asks the person (P-04, D-05). The default month, the state, every date
@@ -202,6 +208,29 @@ const total = computed(() => {
         comparison: isCurrent.value ? null : deviationText(assigned, logged),
     };
 });
+
+// ---- Moved after the close ---------------------------------------------------------------------
+
+// A project the viewer may not see arrives without name and with `hidden` (O-03).
+function moveText(move: ReviewMove): string {
+    const params = { h: hours(move.seconds) };
+    if (move.hidden) return label(`assignments.review.moves.${move.direction}_other`, params);
+    if (move.project_name === null) {
+        return label(`assignments.review.moves.${move.direction}_none`, params);
+    }
+    return label(`assignments.review.moves.${move.direction === 'in' ? 'in_from' : 'out_to'}`, {
+        ...params,
+        project: move.project_name,
+    });
+}
+
+const moves = computed(() =>
+    (review.value?.moves ?? []).map((move) => ({
+        name: move.name,
+        text: moveText(move),
+        date: formatDeadline(move.date),
+    }))
+);
 
 const OVER_TONE = 'text-amber-800 dark:text-amber-400';
 const CELL = 'px-4 py-3 border-b border-row-separator min-w-0';
@@ -446,6 +475,33 @@ const HEADER_NUMBER = `${HEADER} text-right`;
                             </div>
                         </div>
                     </div>
+                </div>
+                <div
+                    v-if="moves.length > 0"
+                    class="space-y-2 border-t border-card-background-separator pt-4"
+                    data-testid="profitability-month-review-moves">
+                    <h3 class="text-sm font-semibold text-text-primary">
+                        {{ label('assignments.review.moves_title') }}
+                    </h3>
+                    <ul class="space-y-1">
+                        <li
+                            v-for="(move, index) in moves"
+                            :key="index"
+                            class="flex flex-wrap items-baseline gap-x-3 text-sm"
+                            data-testid="profitability-month-review-move">
+                            <span class="max-w-full truncate text-text-primary" :title="move.name">
+                                {{ move.name }}
+                            </span>
+                            <span
+                                class="min-w-0 max-w-full truncate text-text-secondary tabular-nums"
+                                :title="move.text">
+                                {{ move.text }}
+                            </span>
+                            <span class="ml-auto text-xs text-text-secondary tabular-nums">
+                                {{ move.date }}
+                            </span>
+                        </li>
+                    </ul>
                 </div>
             </div>
         </Card>

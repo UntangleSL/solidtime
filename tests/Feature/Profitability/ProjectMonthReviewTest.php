@@ -5,26 +5,36 @@ declare(strict_types=1);
 namespace Tests\Feature\Profitability;
 
 use App\Enums\Role;
+use App\Models\Client;
 use App\Models\Member;
 use App\Models\Organization;
 use App\Models\Project;
 use App\Models\User;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Closing\ClosedMonthGuard;
 use App\Profitability\Closing\ClosingCalendar;
 use App\Profitability\Closing\ClosingSettings;
 use App\Profitability\Closing\MonthState;
+use App\Profitability\Closing\MoveHoursService;
 use App\Profitability\Closing\ProjectMonthReviewService;
+use App\Profitability\Closing\ProjectMoveRecorder;
+use App\Profitability\Closing\SplitPermit;
+use App\Profitability\Http\Controllers\MoveHoursController;
 use App\Profitability\Http\Controllers\ProjectMonthReviewController;
+use App\Profitability\Http\Requests\MoveHoursRequest;
 use App\Profitability\Models\AbsenceProject;
+use App\Profitability\Models\ClientAccountManager;
 use App\Profitability\Models\ClosingLength;
 use App\Profitability\Models\ClosingSetting;
 use App\Profitability\Models\MemberMonthClosure;
 use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\Models\ProjectAllocation;
 use App\Profitability\Models\ProjectManager;
+use App\Profitability\Models\TimeEntryProjectMove;
 use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\AvailabilityService;
+use App\Profitability\Reporting\ConsumptionQuery;
 use App\Profitability\Reporting\LoggedHoursQuery;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
@@ -35,9 +45,9 @@ use Tests\Feature\Profitability\Support\InteractsWithClosing;
 use Tests\TestCaseWithDatabase;
 
 /**
- * The "Month review" of a project (WORK-05, UI-D35, UI-D36): who is listed with which figures, which month
- * is shown and how firm it is. Fixtures are written without a signed-in user, so the lock does not judge
- * them.
+ * The "Month review" of a project (WORK-05, P-03, O-03, UI-D35, UI-D36): who is listed with which figures,
+ * which month is shown, how firm it is and which hours moved after the close, without ever naming a project
+ * the caller may not view. Fixtures are written without a signed-in user, so the lock does not judge them.
  */
 #[CoversClass(ProjectMonthReviewController::class)]
 #[CoversClass(ProjectMonthReviewService::class)]
@@ -55,6 +65,15 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(MemberWorkWeek::class)]
 #[UsesClass(ProjectAllocation::class)]
 #[UsesClass(ProjectManager::class)]
+#[UsesClass(ClientAccountManager::class)]
+#[UsesClass(TimeEntryProjectMove::class)]
+#[UsesClass(ConsumptionQuery::class)]
+#[UsesClass(ClosedMonthGuard::class)]
+#[UsesClass(ProjectMoveRecorder::class)]
+#[UsesClass(SplitPermit::class)]
+#[UsesClass(MoveHoursService::class)]
+#[UsesClass(MoveHoursController::class)]
+#[UsesClass(MoveHoursRequest::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
 class ProjectMonthReviewTest extends TestCaseWithDatabase
 {
@@ -116,6 +135,55 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
         }
 
         return $this->getJson(route('profitability.projects.month_review', $parameters, false));
+    }
+
+    /**
+     * A record of hours that changed project after the close, written at that moment (UTC).
+     */
+    private function moved(
+        Member $member,
+        ?Project $from,
+        ?Project $to,
+        int $seconds,
+        string $month = '2027-02-01',
+        string $atUtc = '2027-03-09 10:00:00',
+    ): void {
+        $move = new TimeEntryProjectMove([
+            'member_id' => $member->getKey(),
+            'month' => $month,
+            'from_project_id' => $from?->getKey(),
+            'to_project_id' => $to?->getKey(),
+            'seconds' => $seconds,
+        ]);
+        $move->forceFill([
+            'organization_id' => $member->organization_id,
+            'created_at' => Carbon::parse($atUtc, 'UTC'),
+        ])->save();
+    }
+
+    /**
+     * The expected line of moved hours.
+     *
+     * @param  object{user: User, member: Member}  $person
+     * @return array<string, mixed>
+     */
+    private function line(
+        object $person,
+        string $direction,
+        ?string $projectName,
+        int $seconds,
+        string $date = '2027-03-09',
+        bool $hidden = false,
+    ): array {
+        return [
+            'member_id' => $person->member->getKey(),
+            'name' => $person->user->name,
+            'direction' => $direction,
+            'project_name' => $projectName,
+            'hidden' => $hidden,
+            'seconds' => $seconds,
+            'date' => $date,
+        ];
     }
 
     /**
@@ -376,18 +444,213 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
         $this->review($data->organization, $data->owner, $other)->assertOk();
     }
 
+    public function test_moves_of_one_person_and_day_add_up_latest_day_first(): void
+    {
+        // Arrange: two moves from X on 8 March, one on 9 March, and one back out to X
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $x = $this->project($data->organization, 'Project X');
+        $this->moved($ana->member, $x, $data->project, 8 * self::HOUR, atUtc: '2027-03-08 09:00:00');
+        $this->moved($ana->member, $x, $data->project, 12 * self::HOUR, atUtc: '2027-03-08 17:00:00');
+        $this->moved($ana->member, $x, $data->project, 2 * self::HOUR);
+        $this->moved($ana->member, $data->project, $x, self::HOUR, atUtc: '2027-03-07 09:00:00');
+
+        // Act
+        $response = $this->review($data->organization, $data->owner, $data->project, '2027-02');
+
+        // Assert: Ana has no time left on the project, so she is in the moves alone
+        $response->assertOk();
+        $this->assertSame([], $response->json('data.people'));
+        $this->assertSame([
+            $this->line($ana, 'in', 'Project X', 2 * self::HOUR),
+            $this->line($ana, 'in', 'Project X', 20 * self::HOUR, '2027-03-08'),
+            $this->line($ana, 'out', 'Project X', self::HOUR, '2027-03-07'),
+        ], $response->json('data.moves'));
+    }
+
+    public function test_a_project_the_caller_may_not_view_is_neither_named_nor_told_apart(): void
+    {
+        // Arrange: hours of Ana came from B and from C on one day, and some went to B
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $b = $this->project($data->organization, 'Quokka Rebrand');
+        $c = $this->project($data->organization, 'Wombat Audit');
+        $this->moved($ana->member, $b, $data->project, 3 * self::HOUR);
+        $this->moved($ana->member, $c, $data->project, 4 * self::HOUR);
+        $this->moved($ana->member, $data->project, $b, self::HOUR);
+
+        // Act
+        $response = $this->review($data->organization, $data->pm->user, $data->project, '2027-02');
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame([
+            $this->line($ana, 'in', null, 7 * self::HOUR, hidden: true),
+            $this->line($ana, 'out', null, self::HOUR, hidden: true),
+        ], $response->json('data.moves'));
+        $content = (string) $response->getContent();
+        foreach (['Quokka', 'Wombat', $b->getKey(), $c->getKey()] as $secret) {
+            $this->assertStringNotContainsString($secret, $content);
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function callersWhoSeeTheOtherProject(): array
+    {
+        return [
+            'the Owner' => ['owner'],
+            'an Admin' => ['admin'],
+            'the project manager of both' => ['manager_of_both'],
+            'the account manager of its client' => ['account_manager_of_its_client'],
+        ];
+    }
+
+    #[DataProvider('callersWhoSeeTheOtherProject')]
+    public function test_a_caller_who_may_view_the_other_project_gets_its_name_and_never_its_id(string $caller): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $client = Client::factory()->forOrganization($data->organization)->create();
+        $b = Project::factory()->forOrganization($data->organization)->forClient($client)->create(['name' => 'Quokka Rebrand']);
+        $this->moved($ana->member, $data->project, $b, 3 * self::HOUR);
+        $user = $data->pm->user;
+        if ($caller === 'owner') {
+            $user = $data->owner;
+        } elseif ($caller === 'admin') {
+            $user = $this->memberOf($data->organization, Role::Admin)->user;
+        } elseif ($caller === 'manager_of_both') {
+            $this->manage($b, $data->pm->member);
+        } else {
+            $assignment = new ClientAccountManager(['client_id' => $client->getKey(), 'member_id' => $data->pm->member->getKey()]);
+            $assignment->organization_id = $data->organization->getKey();
+            $assignment->save();
+        }
+
+        // Act
+        $response = $this->review($data->organization, $user, $data->project, '2027-02');
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame([$this->line($ana, 'out', 'Quokka Rebrand', 3 * self::HOUR)], $response->json('data.moves'));
+        $this->assertStringNotContainsString($b->getKey(), (string) $response->getContent());
+    }
+
+    public function test_a_side_without_a_project_is_not_a_hidden_one(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $this->moved($ana->member, null, $data->project, 2 * self::HOUR);
+        $this->moved($ana->member, $data->project, null, self::HOUR);
+
+        // Act
+        $response = $this->review($data->organization, $data->pm->user, $data->project, '2027-02');
+
+        // Assert
+        $this->assertSame([
+            $this->line($ana, 'in', null, 2 * self::HOUR),
+            $this->line($ana, 'out', null, self::HOUR),
+        ], $response->json('data.moves'));
+    }
+
+    /**
+     * @return array<string, array{string, string, string}> today, the reviewed month, the moment of the move
+     */
+    public static function lateEvenings(): array
+    {
+        return [
+            'winter' => ['2027-03-10 10:00:00', '2027-02', '2027-03-05 23:30:00'],
+            'summer' => ['2027-07-20 10:00:00', '2027-06', '2027-07-05 23:30:00'],
+        ];
+    }
+
+    #[DataProvider('lateEvenings')]
+    public function test_a_move_late_in_the_evening_utc_counts_on_the_next_day_in_madrid(
+        string $today,
+        string $month,
+        string $atUtc,
+    ): void {
+        // Arrange
+        Carbon::setTestNow($today);
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $this->moved($ana->member, null, $data->project, self::HOUR, $month.'-01', $atUtc);
+
+        // Act
+        $response = $this->review($data->organization, $data->pm->user, $data->project, $month);
+
+        // Assert
+        $response->assertJsonPath('data.moves.0.date', Carbon::parse($atUtc, 'UTC')->addDay()->format('Y-m-d'));
+    }
+
+    public function test_moves_of_other_months_projects_and_organizations_never_appear(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $b = $this->project($data->organization, 'Project B');
+        $c = $this->project($data->organization, 'Project C');
+        $foreign = $this->createUserWithRole(Role::Owner);
+        $this->moved($ana->member, $b, $data->project, self::HOUR, '2027-01-01');
+        $this->moved($ana->member, $b, $c, self::HOUR);
+        $this->moved($foreign->member, null, $this->project($foreign->organization, 'Elsewhere'), self::HOUR);
+
+        // Act
+        $response = $this->review($data->organization, $data->owner, $data->project, '2027-02');
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame([], $response->json('data.moves'));
+    }
+
+    public function test_hours_moved_during_the_review_show_on_the_project_they_left(): void
+    {
+        // Arrange: February is in review and Ana moves an entry of the project to a public one
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $target = Project::factory()->forOrganization($data->organization)->isPublic()->create(['name' => 'Internal']);
+        $entry = $this->workEntry($ana->member, $data->project, '2027-02-10 08:00:00', 2 * self::HOUR);
+        $this->actingAs($ana->user, 'web');
+        $this->postJson(route('profitability.me.months.move', [
+            'organization' => $data->organization->getKey(),
+            'month' => '2027-02',
+        ], false), ['entry_ids' => [$entry->getKey()], 'project_id' => $target->getKey()])->assertNoContent();
+
+        // Act
+        $response = $this->review($data->organization, $data->pm->user, $data->project, '2027-02');
+
+        // Assert
+        $this->assertSame([], $response->json('data.people'));
+        $this->assertSame(
+            [$this->line($ana, 'out', null, 2 * self::HOUR, '2027-03-10', hidden: true)],
+            $response->json('data.moves'),
+        );
+    }
+
     public function test_query_count_does_not_grow_with_people(): void
     {
         // Arrange: the current month, so closures and working time are read too
         $data = $this->fixture();
         $this->closingSettings($data->organization);
-        $addPeople = function (int $count) use ($data): void {
+        $other = $this->project($data->organization, 'Project B');
+        $addPeople = function (int $count) use ($data, $other): void {
             for ($i = 0; $i < $count; $i++) {
                 $person = $this->memberOf($data->organization, Role::Employee);
                 $this->workWeek($person->member, '2027-01-01', 40);
                 $this->allocate($person->member, $data->project, '2027-03-01', 20);
                 $this->workEntry($person->member, $data->project, '2027-03-02 08:00:00', self::HOUR);
                 $this->closeMonth($person->member, '2027-03-01');
+                $this->moved($person->member, $data->project, $other, self::HOUR, '2027-03-01');
             }
         };
         $addPeople(2);
@@ -406,6 +669,7 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
         // Assert
         $response->assertOk();
         $this->assertCount(11, $response->json('data.people'));
+        $this->assertCount(11, $response->json('data.moves'));
         $this->assertSame($withTwo, $withEleven);
     }
 }

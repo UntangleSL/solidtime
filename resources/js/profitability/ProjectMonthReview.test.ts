@@ -56,6 +56,15 @@ const labels = {
             under: ':n h under',
             match: 'As planned',
             closed_badge: 'Closed',
+            moves_title: 'Moved after the close',
+            moves: {
+                in_from: ':h in from :project',
+                out_to: ':h out to :project',
+                in_other: ':h in from another project',
+                out_other: ':h out to another project',
+                in_none: ':h in, without a project before',
+                out_none: ':h out, now without a project',
+            },
             empty: 'Nobody was assigned or logged time on this project in :month.',
         },
     },
@@ -109,6 +118,19 @@ function body(data: Record<string, unknown> = {}) {
                 today: '2027-03-10',
             },
         },
+    };
+}
+
+function move(overrides: Record<string, unknown> = {}) {
+    return {
+        member_id: 'm-Ana',
+        name: 'Ana',
+        direction: 'in',
+        project_name: 'Project Y',
+        hidden: false,
+        seconds: 20 * H,
+        date: '2027-03-09',
+        ...overrides,
     };
 }
 
@@ -396,7 +418,69 @@ describe('ProjectMonthReview', () => {
         expect(query('profitability-month-review-this-month')).toBeNull();
     });
 
+    it('lists moved hours with person, direction, other project and day, in the server order', async () => {
+        axiosGet.mockResolvedValue(
+            body({
+                moves: [
+                    move(),
+                    move({ direction: 'out', seconds: 8 * H, date: '2027-03-08' }),
+                    move({ project_name: null, hidden: true }),
+                    move({ direction: 'out', project_name: null, hidden: true }),
+                    move({ project_name: null }),
+                    move({ direction: 'out', project_name: null }),
+                ],
+            })
+        );
+        mountReview();
+        await settle();
+
+        expect(text(query('profitability-month-review-moves')?.querySelector('h3'))).toBe(
+            'Moved after the close'
+        );
+        const lines = all('profitability-month-review-move').map((line) =>
+            Array.from(line.children).map((part) => text(part))
+        );
+        expect(lines).toEqual([
+            ['Ana', '20 h in from Project Y', '9 Mar 2027'],
+            ['Ana', '8 h out to Project Y', '8 Mar 2027'],
+            ['Ana', '20 h in from another project', '9 Mar 2027'],
+            ['Ana', '20 h out to another project', '9 Mar 2027'],
+            ['Ana', '20 h in, without a project before', '9 Mar 2027'],
+            ['Ana', '20 h out, now without a project', '9 Mar 2027'],
+        ]);
+    });
+
+    it('has no moves block without moves', async () => {
+        mountReview();
+        await settle();
+
+        expect(query('profitability-month-review-moves')).toBeNull();
+    });
+
+    it('shows the moves of a month in which nobody is left on the project', async () => {
+        axiosGet.mockResolvedValue(body({ people: [], moves: [move({ direction: 'out' })] }));
+        mountReview();
+        await settle();
+
+        expect(query('profitability-month-review-empty')).not.toBeNull();
+        expect(all('profitability-month-review-move')).toHaveLength(1);
+    });
+
+    it('truncates the person and project of a move and keeps them in the title', async () => {
+        const project = 'Website relaunch and yearly support retainer for the whole group';
+        axiosGet.mockResolvedValue(body({ moves: [move({ project_name: project })] }));
+        mountReview();
+        await settle();
+
+        const [name, line] = Array.from(query('profitability-month-review-move')!.children);
+        expect(name?.getAttribute('title')).toBe('Ana');
+        expect(name?.classList.contains('truncate')).toBe(true);
+        expect(line?.getAttribute('title')).toBe(`20 h in from ${project}`);
+        expect(line?.classList.contains('truncate')).toBe(true);
+    });
+
     it('offers no control to change or question hours', async () => {
+        axiosGet.mockResolvedValue(body({ moves: [move()] }));
         mountReview();
         await settle();
 

@@ -11,23 +11,29 @@ use App\Models\Project;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Models\MemberMonthClosure;
 use App\Profitability\Models\ProjectAllocation;
+use App\Profitability\Models\TimeEntryProjectMove;
 use App\Profitability\Reporting\AvailabilityService;
+use App\Profitability\Reporting\ConsumptionQuery;
 use App\Profitability\Reporting\LoggedHoursQuery;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use InvalidArgumentException;
 
 /**
- * One month of one project for its manager (WORK-05, UI-D35, UI-D36): how firm the figures are and, per
- * person, assigned and logged hours. Callers pass a project already resolved inside the organization and
- * inside the caller's scope.
+ * One month of one project for its manager (WORK-05, P-03, O-03, UI-D35, UI-D36): how firm the figures are,
+ * per person the assigned and logged hours, and which hours moved after the close. Callers pass a project
+ * already resolved inside the organization and inside the caller's scope.
  *
- * Only people who were assigned to the project or logged on it that month are listed. The number of queries
- * does not grow with the number of people. Hours only, no money is read.
+ * The people list holds only who was assigned to the project or logged on it that month; a move names its
+ * person even when none of their time stayed here. Of the other project of a move only the name leaves the
+ * server, and only when the caller may view that project. The number of queries does not grow with the
+ * number of people. Hours only, no money is read.
  *
  * Months and days are strings YYYY-MM-DD in the module's timezone, a month being its first day.
  *
  * @phpstan-type PersonRow array{member_id: string, name: string, is_placeholder: bool, assigned_seconds: int|null, logged_seconds: int, closed: bool, available_seconds: int|null, elapsed_seconds: int|null}
+ * @phpstan-type MoveRow array{member_id: string, name: string, direction: 'in'|'out', project_name: string|null, hidden: bool, seconds: int, date: string}
  */
 class ProjectMonthReviewService
 {
@@ -35,11 +41,12 @@ class ProjectMonthReviewService
         private readonly ClosingSettings $settings,
         private readonly AvailabilityService $availability,
         private readonly LoggedHoursQuery $logged,
+        private readonly ConsumptionQuery $consumption,
     ) {}
 
     /**
      * @param  string|null  $month  YYYY-MM-01; null or a future month answers the default one
-     * @return array{data: array{month: string, state: string|null, closes_on: string|null, review_ends_on: string|null, final_from: string|null, people: list<PersonRow>, moves: list<mixed>}, meta: array{default_month: string, current_month: string, today: string}}
+     * @return array{data: array{month: string, state: string|null, closes_on: string|null, review_ends_on: string|null, final_from: string|null, people: list<PersonRow>, moves: list<MoveRow>}, meta: array{default_month: string, current_month: string, today: string}}
      */
     public function forMonth(Organization $organization, Project $project, ?string $month, AccessScope $scope): array
     {
@@ -61,7 +68,7 @@ class ProjectMonthReviewService
                 'review_ends_on' => $state === null ? null : $calendar->reviewEndsOn($month),
                 'final_from' => $state === null ? null : self::date($calendar->reviewEndsOn($month))->addDay()->format('Y-m-d'),
                 'people' => $this->people($organization, $project, $month, $state, $today),
-                'moves' => [],
+                'moves' => $this->moves($organization, $project, $month, $scope),
             ],
             'meta' => [
                 'default_month' => $defaultMonth,
@@ -152,6 +159,91 @@ class ProjectMonthReviewService
             <=> [mb_strtolower($b['name']), $b['member_id']]);
 
         return $people;
+    }
+
+    /**
+     * Hours of the month that changed project after their person's close, into or out of this project
+     * (P-03): one line per person, direction, other project and local day of the change, latest first.
+     * The other project's name only when the caller may view it, never its id (O-03); the unseen projects
+     * of one person, direction and day share one line, so the lines do not tell them apart.
+     *
+     * @return list<MoveRow>
+     */
+    private function moves(Organization $organization, Project $project, string $month, AccessScope $scope): array
+    {
+        $projectId = $project->getKey();
+        $moves = TimeEntryProjectMove::query()
+            ->where('organization_id', '=', $organization->getKey())
+            ->where('month', '=', $month)
+            ->where(static fn (Builder $query): Builder => $query
+                ->where('from_project_id', '=', $projectId)
+                ->orWhere('to_project_id', '=', $projectId))
+            ->get(['member_id', 'from_project_id', 'to_project_id', 'seconds', 'created_at']);
+        if ($moves->isEmpty()) {
+            return [];
+        }
+
+        $names = $this->visibleProjectNames($organization, $scope, array_values(array_filter(array_unique(
+            [...$moves->pluck('from_project_id')->all(), ...$moves->pluck('to_project_id')->all()],
+        ))));
+        $members = $this->members($organization, array_values(array_unique(
+            $moves->map(static fn (TimeEntryProjectMove $move): string => $move->member_id)->all(),
+        )))->keyBy(static fn (Member $member): string => $member->getKey());
+        $timezone = $this->consumption->timezone();
+
+        /** @var array<string, MoveRow> $lines */
+        $lines = [];
+        foreach ($moves as $move) {
+            $member = $members->get($move->member_id);
+            if ($member === null || $move->created_at === null) {
+                continue;
+            }
+            $direction = $move->to_project_id === $projectId ? 'in' : 'out';
+            $otherId = $direction === 'in' ? $move->from_project_id : $move->to_project_id;
+            $name = $otherId === null ? null : ($names[$otherId] ?? null);
+            $hidden = $otherId !== null && $name === null;
+            $date = $move->created_at->toImmutable()->setTimezone($timezone)->format('Y-m-d');
+
+            $key = implode('|', [$move->member_id, $direction, $date, $hidden ? 'hidden' : ($otherId ?? 'none')]);
+            $lines[$key] ??= [
+                'member_id' => $move->member_id,
+                'name' => $member->user->name,
+                'direction' => $direction,
+                'project_name' => $name,
+                'hidden' => $hidden,
+                'seconds' => 0,
+                'date' => $date,
+            ];
+            $lines[$key]['seconds'] += $move->seconds;
+        }
+
+        $lines = array_values($lines);
+        usort($lines, static fn (array $a, array $b): int => [$b['date'], mb_strtolower($a['name']), $a['member_id'], $a['direction'], $a['hidden'], (string) $a['project_name']]
+            <=> [$a['date'], mb_strtolower($b['name']), $b['member_id'], $b['direction'], $b['hidden'], (string) $b['project_name']]);
+
+        return $lines;
+    }
+
+    /**
+     * The names of those projects the caller may view, by id. The others are simply absent.
+     *
+     * @param  list<string>  $projectIds
+     * @return array<string, string>
+     */
+    private function visibleProjectNames(Organization $organization, AccessScope $scope, array $projectIds): array
+    {
+        $names = [];
+        $projects = Project::query()
+            ->whereBelongsTo($organization, 'organization')
+            ->whereIn('id', $projectIds)
+            ->get();
+        foreach ($projects as $project) {
+            if ($scope->canViewProject($project)) {
+                $names[$project->getKey()] = $project->name;
+            }
+        }
+
+        return $names;
     }
 
     /**

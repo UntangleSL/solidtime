@@ -36,6 +36,7 @@ use App\Profitability\Models\MemberWorkWeek;
 use App\Profitability\Models\ProjectAllocation;
 use App\Profitability\Models\ProjectContract;
 use App\Profitability\Models\ProjectManager;
+use App\Profitability\Models\TimeEntryProjectMove;
 use App\Profitability\Periods\PeriodMaterializer;
 use App\Profitability\ProfitabilityServiceProvider;
 use Carbon\CarbonImmutable;
@@ -88,6 +89,7 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(ProjectManager::class)]
 #[UsesClass(ClientAccountManager::class)]
 #[UsesClass(ClosingSetting::class)]
+#[UsesClass(TimeEntryProjectMove::class)]
 #[UsesClass(PeriodMaterializer::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
 class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
@@ -406,7 +408,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
      * One organization with client A (billable project PA under a monthly contract) and client B (project
      * PB), closing settings from January 2027, a holiday calendar with one holiday followed by the employee, a day off and an extra day off
      * with a note of the employee, a 40 h working week of the employee, allocations of the employee on PA
-     * and PB this month, one public project to move hours to, and the seven callers.
+     * and PB this month, hours of the employee moved from PB to PA in February, one public project to move
+     * hours to, and the seven callers.
      *
      * @return object{users: array<string, User>, ids: array<string, string>}
      */
@@ -476,6 +479,15 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             ->startWithDuration(Carbon::parse('2027-03-08 08:00:00', 'UTC'), 2 * self::HOUR)
             ->create(['description' => '']);
         $moveTarget = Project::factory()->forOrganization($organization)->isPublic()->create(['name' => 'Internal']);
+        // PA's month review names this move to people who may see PB, and to no one else
+        $move = new TimeEntryProjectMove([
+            'member_id' => $employee->member->getKey(),
+            'month' => '2027-02-01',
+            'from_project_id' => $projectB->getKey(),
+            'to_project_id' => $projectA->getKey(),
+            'seconds' => 8 * self::HOUR,
+        ]);
+        $move->forceFill(['organization_id' => $organization->getKey()])->save();
 
         return (object) [
             'users' => [
@@ -828,6 +840,13 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         );
         $this->assertTrue($person->json('data.projects.0.can_edit'));
         $this->assertSame(['2027-03-01' => 10 * self::HOUR], $person->json('data.other_months'));
+
+        // Assert: PA's month review holds the hours that came from PB, without saying from where
+        $moves = (array) $answers['profitability.projects.month_review']->json('data.moves');
+        $this->assertCount(1, $moves);
+        $this->assertSame(['in', null, true, 8 * self::HOUR], [$moves[0]['direction'], $moves[0]['project_name'], $moves[0]['hidden'], $moves[0]['seconds']]);
+        $ownerReview = $this->isolated($fixture->users['owner'], fn (): TestResponse => $this->send('profitability.projects.month_review', $ids));
+        $this->assertSame(self::PROJECT_B, $ownerReview->json('data.moves.0.project_name'));
 
         // Assert: the scan is not vacuous, the employee's own assignments do name PB
         $mine = $this->isolated($fixture->users['employee'], fn (): TestResponse => $this->send('profitability.me.assignments', $ids));

@@ -70,6 +70,25 @@ describe('parseMonthReview', () => {
         expect(payload?.data.people[0]?.assigned_seconds).toBeNull();
     });
 
+    it('reads moves with their direction, project and hidden flag', () => {
+        const move = {
+            member_id: 'm-ana',
+            name: 'Ana Ruiz',
+            direction: 'in',
+            project_name: null,
+            hidden: true,
+            seconds: 72000,
+            date: '2027-03-09',
+        };
+        const named = { ...move, direction: 'out', project_name: 'Beta', hidden: false };
+
+        const payload = parseMonthReview(
+            body({ moves: [move, named, { ...move, direction: 'sideways' }, { name: 'Ana' }] })
+        );
+
+        expect(payload?.data.moves).toEqual([move, named]);
+    });
+
     it('drops a person without figures and rejects a body without month or people', () => {
         expect(parseMonthReview(body({ people: [{ name: 'Ana' }] }))?.data.people).toEqual([]);
         expect(parseMonthReview(body({ month: undefined }))).toBeNull();
