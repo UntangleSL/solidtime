@@ -402,6 +402,7 @@ describe('MoveHoursDialog', () => {
         expect(axiosGet).toHaveBeenCalledTimes(2);
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['profitability', 'org-1'] });
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['timeEntries'] });
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['goals'] });
         expect(checked()).toEqual([false, false, false]);
         expect(textOf('profitability-move-hours-target')).toBe('Choose a project');
         expect(byTestId('profitability-move-hours-result')).toHaveLength(0);

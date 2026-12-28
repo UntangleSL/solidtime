@@ -423,9 +423,9 @@ export function useMonthEntriesQuery(
 }
 
 /**
- * Move hours. The core time entries changed too, so their queries are refetched as well. Like closing,
- * a refusal refetches, and the mutation resolves only after the profitability refetches: until then the
- * shown entries are the ones from before the move.
+ * Move hours. The core time entries changed too, so their queries and the goals are refetched as well.
+ * Like closing, a refusal refetches, and the mutation resolves only after the profitability refetches:
+ * until then the shown entries are the ones from before the move.
  */
 export function useMoveHours() {
     const url = useMyMonthsUrl();
@@ -435,6 +435,7 @@ export function useMoveHours() {
             moveHours(url.value, month, body),
         onSettled: () => {
             void queryClient.invalidateQueries({ queryKey: ['timeEntries'] });
+            void queryClient.invalidateQueries({ queryKey: ['goals'] });
             return queryClient.invalidateQueries({
                 queryKey: ['profitability', getCurrentOrganizationId() ?? null],
             });
