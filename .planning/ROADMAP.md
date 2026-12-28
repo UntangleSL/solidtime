@@ -518,7 +518,29 @@ Plans:
   6. The employee's Dashboard card shows pace by elapsed working days per project and unassigned hours; going over is shown, never blocked.
   7. The Occupancy tab shows assigned % per person, the team average, unassigned hours and, for past months, the deviation between plan and actual.
 
-**Plans**: TBD
+**Plans**: 9 plans
+
+Plans:
+**Wave 1**
+- [ ] 09.1-01-PLAN.md — Tracer: closing tables, deadline calendar and the lock on every write path (API, bulk, timers, Outlook meetings), plus the en/es copy of the phase (WORK-01, WORK-02, WORK-03; P-02, P-04, P-08, P-09, O-04, O-05)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 09.1-02-PLAN.md — My months API: missing hours, close and reopen, pace and unassigned figures, own days off fixed in closed months (WORK-01, WORK-04, WORK-06; D-06, O-01, O-06)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 09.1-03-PLAN.md — Move hours API: whole entries or part of one, all or nothing, with a record of each move (WORK-02; P-03, P-06, O-04)
+- [ ] 09.1-04-PLAN.md — Dashboard card: month lines, close dialog with missing hours, pace, unassigned hours (WORK-01, WORK-04, WORK-06; D-01, D-02, D-03)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 09.1-05-PLAN.md — Move hours dialog on the Dashboard, with before and after per project (WORK-02; P-03, D-05)
+- [ ] 09.1-06-PLAN.md — Month closing settings: both periods and the first month, final months never reopen (WORK-03; P-07, O-07)
+- [ ] 09.1-07-PLAN.md — Occupancy: assigned %, team average, and plan against actual with missing hours for past months (WORK-07, WORK-04; D-04)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 09.1-08-PLAN.md — Month review on the project page: assigned, logged, deviation, state and hours moved after the close (WORK-05; P-04, O-03)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 09.1-09-PLAN.md — Browser proofs, merge ledger and a one-page owner note in Spanish (WORK-01..07; P-01)
 
 ## Progress
 
@@ -538,4 +560,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 7. Hardening & Release | 7/7 | Complete (owner UAT pending) | 2026-11-27 |
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
-| 9.1 Way of Working (Plan vs Actual) | 0/TBD | Not started | - |
+| 9.1 Way of Working (Plan vs Actual) | 0/9 | Not started | - |
