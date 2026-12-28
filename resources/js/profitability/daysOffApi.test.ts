@@ -70,6 +70,7 @@ describe('parsers', () => {
             starts_on: '2027-08-02',
             ends_on: '2027-08-13',
             working_days: 10,
+            locked: false,
         });
         expect(payload?.admin_days_off).toEqual([
             { starts_on: '2027-05-03', ends_on: '2027-05-04', working_days: 2 },
@@ -81,6 +82,26 @@ describe('parsers', () => {
             today: '2027-02-12',
             current_month: '2027-02-01',
         });
+    });
+
+    it('reads a range as locked only when the payload says true', () => {
+        const range = { starts_on: '2027-01-11', ends_on: '2027-01-12', working_days: 2 };
+        const payload = parseDaysOff(
+            daysOffBody({
+                days_off: [
+                    { id: 'd-1', ...range, locked: true },
+                    { id: 'd-2', ...range, locked: false },
+                    { id: 'd-3', ...range, locked: 'true' },
+                    { id: 'd-4', ...range },
+                ],
+            })
+        );
+        expect(payload?.days_off.map((row) => [row.id, row.locked])).toEqual([
+            ['d-1', true],
+            ['d-2', false],
+            ['d-3', false],
+            ['d-4', false],
+        ]);
     });
 
     it('reads a missing calendar, missing admin rows and a missing current month', () => {

@@ -46,6 +46,7 @@ const daysOffLabels = {
     helper_admin: 'Weekends and holidays in this person’s calendar are skipped.',
     working_days: 'Working days: :n',
     admin_badge: 'Set by an Admin',
+    month_closed_hint: 'This month is closed.',
     remove_aria: 'Remove days off :range',
     empty: 'No days off in :year.',
     holidays_legend: 'Holidays in :year',
@@ -414,6 +415,91 @@ describe('DaysOffDialog, holidays, Admin decisions and notices', () => {
         expect(byTestId('profitability-days-off-notice-line')).toHaveLength(1);
         await click('profitability-days-off-add');
         expect(byTestId('profitability-days-off-notice')).toHaveLength(0);
+    });
+});
+
+describe('DaysOffDialog, closed months', () => {
+    const closedAndOpen = () =>
+        selfPayload({
+            days_off: [
+                {
+                    id: 'd-1',
+                    starts_on: '2027-01-11',
+                    ends_on: '2027-01-12',
+                    working_days: 2,
+                    locked: true,
+                },
+                {
+                    id: 'd-2',
+                    starts_on: '2027-08-02',
+                    ends_on: '2027-08-13',
+                    working_days: 10,
+                    locked: false,
+                },
+            ],
+        });
+
+    it('shows a named lock with its tooltip instead of the delete button', async () => {
+        axiosGet.mockResolvedValue({ data: closedAndOpen() });
+        mountDialog();
+        await flushPromises();
+        const rows = byTestId('profitability-days-off-row');
+        const lock = one('profitability-days-off-locked');
+        expect(rows[0]?.contains(lock)).toBe(true);
+        expect(lock.getAttribute('aria-label')).toBe('This month is closed.');
+        expect(lock.getAttribute('tabindex')).toBe('0');
+        expect(lock.querySelector('svg')?.getAttribute('class')).toContain('size-3.5');
+        expect(rows[0]?.querySelector('[data-testid="profitability-days-off-remove"]')).toBeNull();
+        expect(
+            rows[1]?.querySelector('[data-testid="profitability-days-off-remove"]')
+        ).not.toBeNull();
+        expect(byTestId('profitability-days-off-locked')).toHaveLength(1);
+
+        lock.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        lock.focus();
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await flushPromises();
+        expect(one('profitability-days-off-closed-hint').textContent).toContain(
+            'This month is closed.'
+        );
+    });
+
+    it('keeps the delete button when the payload does not say locked', async () => {
+        mountDialog();
+        await flushPromises();
+        expect(byTestId('profitability-days-off-locked')).toHaveLength(0);
+        expect(byTestId('profitability-days-off-remove')).toHaveLength(2);
+    });
+
+    it('always offers the delete button in admin mode', async () => {
+        pageProps.profitability = adminProfitabilityProps();
+        axiosGet.mockImplementation(async (url: string) =>
+            url.startsWith(`${PERSON_URL}/overrides`)
+                ? { data: { data: [], meta: { year: 2027 } } }
+                : { data: closedAndOpen() }
+        );
+        mountAdmin();
+        await flushPromises();
+        expect(byTestId('profitability-days-off-locked')).toHaveLength(0);
+        expect(byTestId('profitability-days-off-remove')).toHaveLength(2);
+    });
+
+    it('shows the server’s closed-month refusal under the add row and keeps the dates', async () => {
+        const message =
+            'Jan 2027 is closed, so your days off in it can’t change. Ask an Owner or Admin.';
+        axiosPost.mockRejectedValueOnce({
+            response: { status: 422, data: { message, errors: { starts_on: [message] } } },
+        });
+        const dialog = mountDialog();
+        await flushPromises();
+        const pickers = dialog.findAllComponents(DatePicker);
+        pickers[0]?.vm.$emit('update:modelValue', '2027-01-18T12:00:00Z');
+        await flushPromises();
+        await click('profitability-days-off-add');
+
+        expect(one('profitability-days-off-add-error').textContent).toContain(message);
+        expect(addNotification).not.toHaveBeenCalled();
+        expect(pickerDate(pickers[0]?.props('modelValue') as string)).toBe('2027-01-18');
     });
 });
 

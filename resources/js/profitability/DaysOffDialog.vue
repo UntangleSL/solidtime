@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Info, Plus, Trash2 } from '@lucide/vue';
+import { Info, Lock, Plus, Trash2 } from '@lucide/vue';
 import { Badge, Button } from '@/packages/ui/src';
 import DialogModal from '@/packages/ui/src/DialogModal.vue';
 import LoadingSpinner from '@/packages/ui/src/LoadingSpinner.vue';
@@ -52,7 +52,9 @@ import { pickerDate, validationErrors } from './settingsApi';
 // Days off dialog (UI-SPEC Surface 4, D-06, D-10, PEOP-03, PEOP-06): "My days off" for every member,
 // opened from the Dashboard card. Whole-day ranges, no approval; each add and each delete saves on its
 // own with its own toast (UI-D26). Removal is not confirmed: adding the range again undoes it. A save
-// that leaves months over-allocated keeps every assignment and only says so (D-04).
+// that leaves months over-allocated keeps every assignment and only says so (D-04). A range in a closed
+// month can't be removed by its owner: a lock with its reason takes the delete button's place (09.1,
+// O-01); the server decides which ranges those are and refuses the writes.
 // Admin mode ("{name}: days off and overrides", Owner/Admin from the Settings People table, D-06, D-07,
 // D-11) manages that person's days off and the Overrides section; the self mode never renders
 // overrides or a note (UI-D22, T-09-33), and the server never sends one there (09-09).
@@ -251,6 +253,8 @@ interface ListRow {
     past: boolean;
     /** The member's own range (removable); null for an Admin's "Extra days off" (read-only). */
     source: DaysOffRange | null;
+    /** Self mode: the month of the range is closed, so it can't be removed. */
+    locked: boolean;
 }
 
 // Own ranges and, in self mode, the Admin's extra days off in one ascending list. In admin mode the
@@ -264,6 +268,7 @@ const rows = computed<ListRow[]>(() => {
         endsOn: row.ends_on,
         source: row as DaysOffRange | null,
         workingDays: row.working_days,
+        locked: !isAdmin.value && row.locked,
     }));
     const adminSet = isAdmin.value
         ? []
@@ -273,6 +278,7 @@ const rows = computed<ListRow[]>(() => {
               endsOn: row.ends_on,
               source: null,
               workingDays: row.working_days,
+              locked: false,
           }));
     return [...own, ...adminSet]
         .sort((a, b) => a.startsOn.localeCompare(b.startsOn) || a.endsOn.localeCompare(b.endsOn))
@@ -521,6 +527,26 @@ function close() {
                                     data-testid="profitability-days-off-admin-badge">
                                     {{ label('days_off.admin_badge') }}
                                 </Badge>
+                                <TooltipProvider v-else-if="row.locked" :delay-duration="300">
+                                    <Tooltip>
+                                        <TooltipTrigger as-child>
+                                            <span
+                                                tabindex="0"
+                                                role="img"
+                                                :aria-label="label('days_off.month_closed_hint')"
+                                                class="size-8 shrink-0 inline-flex items-center justify-center rounded text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                data-testid="profitability-days-off-locked">
+                                                <Lock class="size-3.5" aria-hidden="true" />
+                                            </span>
+                                        </TooltipTrigger>
+                                        <TooltipContent
+                                            data-testid="profitability-days-off-closed-hint">
+                                            <p class="max-w-xs">
+                                                {{ label('days_off.month_closed_hint') }}
+                                            </p>
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </TooltipProvider>
                                 <Button
                                     v-else
                                     variant="ghost"

@@ -17,6 +17,8 @@ export interface DaysOffRange {
     starts_on: string;
     ends_on: string;
     working_days: number;
+    /** A closed month fixes the range; the server never says so to an Owner or Admin. */
+    locked: boolean;
 }
 
 /** An Admin's "Extra days off" override as the employee sees it: no id, never the note. */
@@ -117,6 +119,7 @@ export function parseDaysOffRange(value: unknown): DaysOffRange | null {
         starts_on: value.starts_on.slice(0, 10),
         ends_on: value.ends_on.slice(0, 10),
         working_days: workingDays(value.working_days),
+        locked: value.locked === true,
     };
 }
 
