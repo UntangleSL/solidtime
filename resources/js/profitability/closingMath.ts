@@ -135,3 +135,14 @@ export function movePreview({
               };
     return { projects, total: recorded, missing };
 }
+
+/**
+ * The seconds to send for the hours in "Hours to move", null to move the whole entry: the field was
+ * not touched (null) or holds the entry's own hours. The field shows and reads back two decimals, so
+ * an entry of 7 h 50 min comes back as 7.83 and must still move whole, never as a rounded part. The
+ * caller checks the range of a number.
+ */
+export function partSeconds(hours: number | null, entrySeconds: number): number | null {
+    if (hours === null || Math.round(hours * 100) === Math.round(entrySeconds / 36)) return null;
+    return Math.round(hours * 3600);
+}

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { deviationOf, movePreview, paceOf, showsHours, type PreviewEntry } from './closingMath';
+import {
+    deviationOf,
+    movePreview,
+    paceOf,
+    partSeconds,
+    showsHours,
+    type PreviewEntry,
+} from './closingMath';
 
 const H = 3600;
 
@@ -142,5 +149,24 @@ describe('movePreview', () => {
         expect(preview({ selectedIds: ['e-1', 'e-4'], targetId: 'p-x' }).projects).toEqual([
             { id: 'p-x', before: 60 * H, after: 63 * H },
         ]);
+    });
+});
+
+describe('partSeconds', () => {
+    it('moves the whole entry for an untouched or whole value', () => {
+        expect(partSeconds(null, 8 * H)).toBeNull();
+        expect(partSeconds(8, 8 * H)).toBeNull();
+        // 7 h 50 min reads back from the field as 7.83
+        expect(partSeconds(7.83, 7 * H + 50 * 60)).toBeNull();
+        expect(partSeconds(7 + 50 / 60, 7 * H + 50 * 60)).toBeNull();
+        // Half a hundredth rounds up, as the field shows it
+        expect(partSeconds(8.01, 8 * H + 18)).toBeNull();
+    });
+
+    it('gives the seconds of anything else, also out of range', () => {
+        expect(partSeconds(2, 8 * H)).toBe(2 * H);
+        expect(partSeconds(7.82, 7 * H + 50 * 60)).toBe(28152);
+        expect(partSeconds(20, 8 * H)).toBe(20 * H);
+        expect(partSeconds(0, 8 * H)).toBe(0);
     });
 });

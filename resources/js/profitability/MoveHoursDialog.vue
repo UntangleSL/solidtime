@@ -18,6 +18,7 @@ import {
     ComboboxViewport,
 } from '@/packages/ui/src/combobox';
 import { FieldError } from '@/packages/ui/src/field';
+import { NumberField, NumberFieldContent, NumberFieldInput } from '@/packages/ui/src/number-field';
 import {
     Select,
     SelectContent,
@@ -35,15 +36,16 @@ import {
     type MoveEntry,
     type MoveHoursBody,
 } from './closingApi';
-import { movePreview, showsHours } from './closingMath';
+import { movePreview, partSeconds, showsHours } from './closingMath';
 import { formatHours, formatMonth } from './format';
 import { t, useWorkPlanningProps } from './labels';
 import { firstValidationMessage } from './settingsApi';
 
 // "Move hours" (UI-SPEC Surface 2, P-03, UI-D33): during the review a person moves their own closed
 // entries to another project, seeing each project before and after and their unchanged total first.
-// One request moves all selected entries or none. No confirmation and no reason: until the review
-// ends they can be moved back. The server recomputes everything; the figures here are display only.
+// One request moves all selected entries or none; part of an entry only with exactly one selected,
+// and tasks only when the target has them. No confirmation and no reason: until the review ends they
+// can be moved back. The server recomputes everything; the figures here are display only.
 const props = defineProps<{
     show: boolean;
     /** `YYYY-MM-01`. */
@@ -137,9 +139,15 @@ function chooseFrom(value: unknown) {
     serverError.value = null;
 }
 
+const fromName = computed(
+    () => fromOptions.value.find((option) => option.value === fromProject.value)?.name
+);
+
 // A project whose last entry moved away is no longer an option.
-watch(fromOptions, (options) => {
-    if (!options.some((option) => option.value === fromProject.value)) chooseFrom(ALL);
+watch(fromOptions, () => {
+    if (fromName.value !== undefined) return;
+    fromProject.value = ALL;
+    selection.value = new Set();
 });
 
 const targetId = ref<string | null>(null);
@@ -164,20 +172,71 @@ const options = computed(() => {
     return targets.value.filter((project) => project.name.toLowerCase().includes(term));
 });
 
+// Tasks belong to their project: another target starts again without one.
+const NO_TASK = 'none';
+const taskId = ref(NO_TASK);
+const tasks = computed(() => target.value?.tasks ?? []);
+const task = computed(() => tasks.value.find((option) => option.id === taskId.value) ?? null);
+
 function chooseTarget(value: unknown) {
     if (typeof value !== 'string') return;
+    if (value !== targetId.value) taskId.value = NO_TASK;
     targetId.value = value;
     targetOpen.value = false;
     serverError.value = null;
 }
 
+function chooseTask(value: unknown) {
+    if (typeof value !== 'string') return;
+    taskId.value = value;
+    serverError.value = null;
+}
+
+// "Hours to move" (P-06): only for exactly one selected entry with more than the smallest part.
+const MIN_PART_HOURS = 0.25;
+const single = computed(() => {
+    const entry = selected.value.length === 1 ? selected.value[0] : undefined;
+    return entry !== undefined && entry.seconds > MIN_PART_HOURS * 3600 ? entry : null;
+});
+// null while untouched (the field shows the whole entry), undefined once emptied.
+const typedHours = ref<number | null | undefined>(null);
+watch(
+    () => single.value?.id,
+    () => (typedHours.value = null)
+);
+const fieldHours = computed(() => {
+    if (typedHours.value !== null) return typedHours.value;
+    return single.value === null ? undefined : single.value.seconds / 3600;
+});
+
+function typeHours(value: number | undefined) {
+    typedHours.value = value;
+    serverError.value = null;
+}
+
+// The seconds to send, null to move whole entries.
+const part = computed(() => {
+    const entry = single.value;
+    if (entry === null || typedHours.value === undefined) return null;
+    return partSeconds(typedHours.value, entry.seconds);
+});
+const partError = computed(() => {
+    const entry = single.value;
+    if (entry === null) return null;
+    const outside =
+        typedHours.value === undefined ||
+        (part.value !== null && (part.value < MIN_PART_HOURS * 3600 || part.value > entry.seconds));
+    return outside ? label('move.errors.part_range', { h: hours(entry.seconds) }) : null;
+});
+
 const preview = computed(() => {
     const month = data.value;
     if (month === null || target.value === null || selected.value.length === 0) return null;
+    if (partError.value !== null) return null;
     return movePreview({
         entries: entries.value,
         selectedIds: selected.value.map((entry) => entry.id),
-        seconds: null,
+        seconds: part.value,
         targetId: target.value.id,
         recorded: month.recorded_seconds,
         available: month.available_seconds,
@@ -235,13 +294,23 @@ const canMove = computed(
         !empty.value &&
         !query.isFetching.value &&
         !moving.value &&
-        reason.value === null
+        reason.value === null &&
+        partError.value === null
 );
 
 const root = ref<HTMLElement | null>(null);
 const toId = useId();
 const toValueId = useId();
 const reasonId = useId();
+const partId = useId();
+const partHelperId = useId();
+const partErrorId = useId();
+
+// The visible text that says why the button is disabled.
+const describedBy = computed(() => {
+    if (reason.value !== null) return reasonId;
+    return partError.value !== null ? partErrorId : undefined;
+});
 
 function toast(type: 'success' | 'error', message: string) {
     useNotificationsStore().addNotification(type, message);
@@ -271,7 +340,9 @@ async function confirm() {
         entry_ids: selected.value.map((entry) => entry.id),
         project_id: project.id,
     };
-    const moved = selectedSeconds.value;
+    if (task.value !== null) body.task_id = task.value.id;
+    if (part.value !== null) body.seconds = part.value;
+    const moved = part.value ?? selectedSeconds.value;
     serverError.value = null;
     moving.value = true;
     try {
@@ -285,6 +356,8 @@ async function confirm() {
     }
     selection.value = new Set();
     targetId.value = null;
+    taskId.value = NO_TASK;
+    typedHours.value = null;
     moving.value = false;
     toast('success', label('move.moved', { h: hours(moved), project: project.name }));
     await nextTick();
@@ -347,6 +420,7 @@ const CELL = 'py-1 pl-4 text-right whitespace-nowrap';
                                 @update:model-value="chooseFrom">
                                 <SelectTrigger
                                     :aria-label="label('move.from_project')"
+                                    :title="fromName"
                                     data-testid="profitability-move-hours-from">
                                     <SelectValue />
                                 </SelectTrigger>
@@ -433,7 +507,10 @@ const CELL = 'py-1 pl-4 text-right whitespace-nowrap';
                                             class="w-full justify-between gap-2 font-normal"
                                             :aria-labelledby="`${toId} ${toValueId}`"
                                             data-testid="profitability-move-hours-target">
-                                            <span :id="toValueId" class="truncate">
+                                            <span
+                                                :id="toValueId"
+                                                class="truncate"
+                                                :title="target?.name">
                                                 {{ target?.name ?? label('move.choose_project') }}
                                             </span>
                                             <ChevronDown
@@ -480,6 +557,73 @@ const CELL = 'py-1 pl-4 text-right whitespace-nowrap';
                                 </ComboboxList>
                             </Combobox>
                         </div>
+                        <div
+                            v-if="tasks.length > 0"
+                            class="grid gap-1.5 content-start min-w-0"
+                            data-testid="profitability-move-hours-task">
+                            <span class="text-xs" aria-hidden="true">{{ label('move.task') }}</span>
+                            <Select
+                                :model-value="task?.id ?? NO_TASK"
+                                :disabled="moving"
+                                @update:model-value="chooseTask">
+                                <SelectTrigger
+                                    class="min-w-0"
+                                    :aria-label="label('move.task')"
+                                    :title="task?.name">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem :value="NO_TASK">
+                                        {{ label('move.no_task') }}
+                                    </SelectItem>
+                                    <SelectItem
+                                        v-for="option in tasks"
+                                        :key="option.id"
+                                        :value="option.id">
+                                        {{ option.name }}
+                                    </SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    </div>
+                    <div v-if="single" class="grid gap-1.5">
+                        <label :for="partId" class="text-xs">{{ label('move.part') }}</label>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <!-- No min, max or step snapping on the root: reka would silently turn
+                                 7.83 into 7.75 and 20 into the whole entry. -->
+                            <NumberField
+                                :id="partId"
+                                :key="single.id"
+                                class="w-24"
+                                :model-value="fieldHours"
+                                :step="MIN_PART_HOURS"
+                                :step-snapping="false"
+                                :disabled="moving"
+                                @update:model-value="typeHours">
+                                <NumberFieldContent>
+                                    <NumberFieldInput
+                                        class="w-24 text-right tabular-nums"
+                                        :aria-valuemin="MIN_PART_HOURS"
+                                        :aria-valuemax="single.seconds / 3600"
+                                        :aria-invalid="partError ? 'true' : undefined"
+                                        :aria-describedby="
+                                            partError
+                                                ? `${partHelperId} ${partErrorId}`
+                                                : partHelperId
+                                        "
+                                        data-testid="profitability-move-hours-part" />
+                                </NumberFieldContent>
+                            </NumberField>
+                            <p :id="partHelperId" class="min-w-0 flex-1 text-xs">
+                                {{ label('move.part_helper', { h: hours(single.seconds) }) }}
+                            </p>
+                        </div>
+                        <FieldError
+                            v-if="partError"
+                            :id="partErrorId"
+                            data-testid="profitability-move-hours-part-error">
+                            {{ partError }}
+                        </FieldError>
                     </div>
                     <div aria-live="polite">
                         <table
@@ -559,7 +703,7 @@ const CELL = 'py-1 pl-4 text-right whitespace-nowrap';
                     class="disabled:opacity-25"
                     :loading="moving"
                     :disabled="!canMove"
-                    :aria-describedby="reason ? reasonId : undefined"
+                    :aria-describedby="describedBy"
                     data-testid="profitability-move-hours-confirm"
                     @click="confirm">
                     {{ label('move.confirm') }}

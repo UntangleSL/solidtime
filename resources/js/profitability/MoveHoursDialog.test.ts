@@ -66,6 +66,11 @@ pageProps.workPlanning = {
                 empty_body: 'Time on absence projects can’t be moved.',
                 load_error: 'Couldn’t load your entries.',
                 save_error: 'Couldn’t move the hours. Nothing was changed. Try again.',
+                task: 'Task (optional)',
+                no_task: 'No task',
+                part: 'Hours to move',
+                part_helper: 'Whole entry: :h. Enter less to move only part.',
+                errors: { part_range: 'Enter between 0.25 h and :h.' },
             },
         },
     },
@@ -299,6 +304,18 @@ describe('MoveHoursDialog', () => {
         });
     });
 
+    it('goes back to All projects when the filtered project has no entries left', async () => {
+        const state = serve();
+        const dialog = await mountLoaded();
+        await from(dialog, 'none');
+        await tick(0);
+        await to(dialog, 'p-y');
+        state.body = body({ entries: [...ENTRIES.slice(0, 3), { ...ENTRIES[3], project: Y }] });
+        await confirm();
+        expect(entryRows()).toHaveLength(4);
+        expect(one('profitability-move-hours-from').getAttribute('title')).toBe('All projects');
+    });
+
     it('shows before and after per project with an unchanged total before moving', async () => {
         const dialog = await mountLoaded();
         await tick(0, 1);
@@ -320,6 +337,9 @@ describe('MoveHoursDialog', () => {
         expect(total.querySelector('svg')).not.toBeNull();
         expect(result.parentElement?.getAttribute('aria-live')).toBe('polite');
         expect(textOf('profitability-move-hours-target')).toBe('Project Y');
+        expect(
+            one('profitability-move-hours-target').querySelector('[title="Project Y"]')
+        ).not.toBe(null);
         expect(axiosPost).not.toHaveBeenCalled();
     });
 
@@ -515,5 +535,181 @@ describe('MoveHoursDialog', () => {
         expect(textOf('profitability-move-hours-back')).toBe('Back to Dashboard');
         one('profitability-move-hours-back').click();
         expect(dialog.emitted('close')).toHaveLength(1);
+    });
+});
+
+describe('MoveHoursDialog part of an entry', () => {
+    function partField(): HTMLInputElement {
+        return one('profitability-move-hours-part') as HTMLInputElement;
+    }
+
+    /** What a person does: type and leave the field. */
+    async function type(value: string) {
+        const input = partField();
+        input.focus();
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        input.blur();
+        await flushPromises();
+    }
+
+    async function mountWithTarget(...indexes: number[]) {
+        const dialog = await mountLoaded();
+        await tick(...indexes);
+        await to(dialog, 'p-y');
+        return dialog;
+    }
+
+    it('prefills the whole entry and sends no seconds when untouched', async () => {
+        await mountWithTarget(0);
+        expect(partField().value).toBe('8');
+        const id = partField().id;
+        expect(document.body.querySelector(`label[for="${id}"]`)?.textContent?.trim()).toBe(
+            'Hours to move'
+        );
+        expect(document.body.textContent).toContain(
+            'Whole entry: 8 h. Enter less to move only part.'
+        );
+        // Leaving the field without typing changes nothing
+        partField().focus();
+        partField().blur();
+        await flushPromises();
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-1'],
+            project_id: 'p-y',
+        });
+    });
+
+    it('moves and previews only the typed hours', async () => {
+        await mountWithTarget(0);
+        await type('2');
+        expect(resultRows()).toEqual([
+            ['Project X', '60 h', '58 h'],
+            ['Project Y', '0 h', '2 h'],
+            ['Your total (unchanged)', '152 h', '152 h'],
+        ]);
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-1'],
+            project_id: 'p-y',
+            seconds: 7200,
+        });
+        expect(addNotification).toHaveBeenCalledWith(
+            'success',
+            '2 h moved to Project Y. Your total did not change.'
+        );
+        expect(byTestId('profitability-move-hours-part')).toHaveLength(0);
+    });
+
+    it('keeps an untouched entry of 7 h 50 min whole, although the field is rounded', async () => {
+        serve(body({ entries: [entry('e-9', '2027-01-15', 7 * H + 50 * 60)] }));
+        await mountWithTarget(0);
+        expect(partField().value).toBe('7.83');
+        partField().focus();
+        partField().blur();
+        await flushPromises();
+        expect(partField().value).toBe('7.83');
+        expect(byTestId('profitability-move-hours-part-error')).toHaveLength(0);
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-9'],
+            project_id: 'p-y',
+        });
+    });
+
+    it('does not snap a typed value to quarter hours', async () => {
+        await mountWithTarget(0);
+        await type('1.1');
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-1'],
+            project_id: 'p-y',
+            seconds: 3960,
+        });
+    });
+
+    it.each(['0.2', '8.5', '20', ''])(
+        'refuses %j hours of an 8 h entry under the field',
+        async (value) => {
+            await mountWithTarget(0);
+            await type(value);
+            const error = one('profitability-move-hours-part-error');
+            expect(error.getAttribute('role')).toBe('alert');
+            expect(error.textContent?.trim()).toBe('Enter between 0.25 h and 8 h.');
+            expect(partField().getAttribute('aria-invalid')).toBe('true');
+            expect(confirmButton().disabled).toBe(true);
+            expect(confirmButton().getAttribute('aria-describedby')).toBe(error.id);
+            expect(byTestId('profitability-move-hours-result')).toHaveLength(0);
+            await confirm();
+            expect(axiosPost).not.toHaveBeenCalled();
+        }
+    );
+
+    it('has no field with several entries or with one of 0.25 h', async () => {
+        serve(body({ entries: [...ENTRIES, entry('e-5', '2027-01-15', 900)] }));
+        await mountLoaded();
+        await tick(0, 1);
+        expect(byTestId('profitability-move-hours-part')).toHaveLength(0);
+        await tick(0, 1, 4);
+        expect(byTestId('profitability-move-hours-part')).toHaveLength(0);
+    });
+
+    it('starts again from the whole entry when another entry is selected', async () => {
+        await mountWithTarget(0);
+        await type('2');
+        await tick(0, 1);
+        expect(partField().value).toBe('12');
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-2'],
+            project_id: 'p-y',
+        });
+    });
+});
+
+describe('MoveHoursDialog tasks', () => {
+    const TARGETS = [
+        { ...X, tasks: [] },
+        { ...Y, tasks: [{ id: 't-1', name: 'Design' }] },
+        { id: 'p-z', name: 'Project Z', color: '#000000', tasks: [{ id: 't-2', name: 'Run' }] },
+    ];
+
+    function taskSelect(dialog: VueWrapper) {
+        return dialog.findAllComponents(Select)[1]!;
+    }
+
+    it('offers the target’s tasks with No task by default and sends the chosen one', async () => {
+        serve(body({ targets: TARGETS }));
+        const dialog = await mountLoaded();
+        await tick(0);
+        await to(dialog, 'p-y');
+        expect(textOf('profitability-move-hours-task')).toBe('Task (optional)No task');
+        taskSelect(dialog).vm.$emit('update:modelValue', 't-1');
+        await flushPromises();
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-1'],
+            project_id: 'p-y',
+            task_id: 't-1',
+        });
+    });
+
+    it('clears the task with another target and has no field without tasks', async () => {
+        serve(body({ targets: TARGETS }));
+        const dialog = await mountLoaded();
+        await tick(3);
+        await to(dialog, 'p-y');
+        taskSelect(dialog).vm.$emit('update:modelValue', 't-1');
+        await flushPromises();
+        await to(dialog, 'p-x');
+        expect(byTestId('profitability-move-hours-task')).toHaveLength(0);
+        await to(dialog, 'p-z');
+        expect(textOf('profitability-move-hours-task')).toBe('Task (optional)No task');
+        await confirm();
+        expect(axiosPost).toHaveBeenCalledWith(MOVE_URL, {
+            entry_ids: ['e-4'],
+            project_id: 'p-z',
+        });
     });
 });
