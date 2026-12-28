@@ -8,8 +8,9 @@ import { isNotFound } from './summaryApi';
 
 // Client of the caller's own months (09.1-02, under GET workPlanning.urls.my_months): the ended
 // months that are not final and the current one, one month with what to check before closing it,
-// closing and reopening. The server derives every state and deadline and re-checks every write; the
-// client only displays them and never compares a date with its own clock. Hours only, never money.
+// closing and reopening, and the month's entries with moving them to another project (09.1-03). The
+// server derives every state and deadline and re-checks every write; the client only displays them
+// and never compares a date with its own clock. Hours only, never money.
 
 export { showsHours } from './closingMath';
 
@@ -58,6 +59,54 @@ export interface MonthDetail extends MonthRow {
     working_days_left: number;
     timer_running: boolean;
     locks_apply: boolean;
+}
+
+export interface MoveProject {
+    id: string;
+    name: string;
+    color: string | null;
+}
+
+/** A finished entry of the month that can move to another project. */
+export interface MoveEntry {
+    id: string;
+    date: string;
+    description: string;
+    project: MoveProject | null;
+    seconds: number;
+}
+
+export interface MoveTask {
+    id: string;
+    name: string;
+}
+
+/** A project the server allows to move time to, with its open tasks. */
+export interface MoveTarget extends MoveProject {
+    tasks: MoveTask[];
+}
+
+export interface MonthEntries {
+    /** `YYYY-MM-01`. */
+    month: string;
+    state: MonthState;
+    review_ends_on: string;
+    /** All finished time of the month, with or without a project. */
+    recorded_seconds: number;
+    /** Null without a working week. */
+    available_seconds: number | null;
+    logged_seconds: number;
+    /** Oldest first. */
+    entries: MoveEntry[];
+    targets: MoveTarget[];
+}
+
+export interface MoveHoursBody {
+    entry_ids: string[];
+    project_id: string;
+    task_id?: string;
+    /** Only with one id: how much of that entry moves. Left out to move whole entries. */
+    seconds?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -161,6 +210,65 @@ export function parseMonthDetail(value: unknown): MonthDetail | null {
     };
 }
 
+function parseMoveProject(value: unknown): MoveProject | null {
+    if (!isRecord(value) || !isString(value.id) || !isString(value.name)) return null;
+    return { id: value.id, name: value.name, color: isString(value.color) ? value.color : null };
+}
+
+function parseMoveEntry(value: unknown): MoveEntry | null {
+    const entry = parseMonthEntry(value);
+    if (entry === null || !isRecord(value)) return null;
+    return { ...entry, project: parseMoveProject(value.project) };
+}
+
+function parseMoveTask(value: unknown): MoveTask | null {
+    if (!isRecord(value) || !isString(value.id) || !isString(value.name)) return null;
+    return { id: value.id, name: value.name };
+}
+
+function parseMoveTarget(value: unknown): MoveTarget | null {
+    const project = parseMoveProject(value);
+    if (project === null || !isRecord(value)) return null;
+    const tasks = Array.isArray(value.tasks) ? value.tasks : [];
+    return {
+        ...project,
+        tasks: tasks.map(parseMoveTask).filter((task): task is MoveTask => task !== null),
+    };
+}
+
+/** The entries of one month, or null without its month, state, deadline, totals and lists. */
+export function parseMonthEntries(value: unknown): MonthEntries | null {
+    if (!isRecord(value) || !isRecord(value.data)) return null;
+    const data = value.data;
+    const recorded = optionalSeconds(data.recorded_seconds);
+    const logged = optionalSeconds(data.logged_seconds);
+    if (
+        !isDate(data.month) ||
+        !isMonthState(data.state) ||
+        !isDate(data.review_ends_on) ||
+        recorded === null ||
+        logged === null ||
+        !Array.isArray(data.entries) ||
+        !Array.isArray(data.targets)
+    ) {
+        return null;
+    }
+    return {
+        month: data.month,
+        state: data.state,
+        review_ends_on: data.review_ends_on,
+        recorded_seconds: recorded,
+        available_seconds: optionalSeconds(data.available_seconds),
+        logged_seconds: logged,
+        entries: data.entries
+            .map(parseMoveEntry)
+            .filter((entry): entry is MoveEntry => entry !== null),
+        targets: data.targets
+            .map(parseMoveTarget)
+            .filter((target): target is MoveTarget => target !== null),
+    };
+}
+
 /** A deadline of the server, `D MMM YYYY`. */
 export function formatDeadline(isoDate: string): string {
     return dayjs(isoDate.slice(0, 10)).format('D MMM YYYY');
@@ -198,6 +306,24 @@ export async function reopenMonth(url: string | null, month: string): Promise<vo
     await axios.delete(`${monthUrl(url, month)}/close`);
 }
 
+export async function fetchMonthEntries(url: string, month: string): Promise<MonthEntries> {
+    const response = await axios.get(`${monthUrl(url, month)}/entries`);
+    const parsed = parseMonthEntries(response.data);
+    if (parsed === null) {
+        throw new Error('Malformed month entries payload');
+    }
+    return parsed;
+}
+
+/** All listed entries move, or none of them. */
+export async function moveHours(
+    url: string | null,
+    month: string,
+    body: MoveHoursBody
+): Promise<void> {
+    await axios.post(`${monthUrl(url, month)}/move`, body);
+}
+
 /** Under `['profitability', orgId]`, so days-off saves refresh the missing hours. */
 export function myMonthsQueryKey(organizationId: string | null) {
     return ['profitability', organizationId, 'my-months'] as const;
@@ -205,6 +331,10 @@ export function myMonthsQueryKey(organizationId: string | null) {
 
 export function monthDetailQueryKey(organizationId: string | null, month: string | null) {
     return [...myMonthsQueryKey(organizationId), month] as const;
+}
+
+export function monthEntriesQueryKey(organizationId: string | null, month: string | null) {
+    return ['profitability', organizationId, 'month-entries', month] as const;
 }
 
 function useMyMonthsUrl() {
@@ -272,4 +402,42 @@ export function useCloseMonth() {
 
 export function useReopenMonth() {
     return useMonthMutation(reopenMonth);
+}
+
+/** The movable entries of one month, refetched whenever they are asked for. */
+export function useMonthEntriesQuery(
+    month: MaybeRefOrGetter<string | null>,
+    enabled: MaybeRefOrGetter<boolean>
+) {
+    const url = useMyMonthsUrl();
+    return useQuery({
+        queryKey: computed(() =>
+            monthEntriesQueryKey(getCurrentOrganizationId() ?? null, toValue(month))
+        ),
+        queryFn: () => fetchMonthEntries(url.value as string, toValue(month) as string),
+        enabled: computed(() => url.value !== null && toValue(month) !== null && toValue(enabled)),
+        retry,
+        retryDelay: 300,
+        staleTime: 0,
+    });
+}
+
+/**
+ * Move hours. The core time entries changed too, so their queries are refetched as well. Like closing,
+ * a refusal refetches, and the mutation resolves only after the profitability refetches: until then the
+ * shown entries are the ones from before the move.
+ */
+export function useMoveHours() {
+    const url = useMyMonthsUrl();
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ month, body }: { month: string; body: MoveHoursBody }) =>
+            moveHours(url.value, month, body),
+        onSettled: () => {
+            void queryClient.invalidateQueries({ queryKey: ['timeEntries'] });
+            return queryClient.invalidateQueries({
+                queryKey: ['profitability', getCurrentOrganizationId() ?? null],
+            });
+        },
+    });
 }

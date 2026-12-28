@@ -5,6 +5,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import axios from 'axios';
 import CloseMonthDialog from './CloseMonthDialog.vue';
 import DaysOffDialog from './DaysOffDialog.vue';
+import MoveHoursDialog from './MoveHoursDialog.vue';
 import MyAssignmentsCard from './MyAssignmentsCard.vue';
 
 const { pageProps, addNotification } = vi.hoisted(() => ({
@@ -461,6 +462,23 @@ function serveMonths(state: {
                 data: monthsPayload(state.ended, state.locksApply, state.current),
             });
         }
+        if (url === `${MONTHS_URL}/2027-01/entries`) {
+            return Promise.resolve({
+                data: {
+                    data: {
+                        month: '2027-01-01',
+                        state: 'review',
+                        review_ends_on: '2027-03-09',
+                        recorded_seconds: 0,
+                        available_seconds: null,
+                        logged_seconds: 0,
+                        entries: [],
+                        targets: [],
+                    },
+                    meta: { today: '2027-03-03' },
+                },
+            });
+        }
         const detail = url.startsWith(`${MONTHS_URL}/`) ? url.slice(MONTHS_URL.length + 1) : null;
         if (detail === '2027-02' || detail === '2027-03') {
             return Promise.resolve({
@@ -539,6 +557,7 @@ describe('MyAssignmentsCard months', () => {
                         keep_open: 'Keep month open',
                         confirm: 'Close month',
                     },
+                    move: { title: 'Move hours: :month', back: 'Back to Dashboard' },
                 },
                 days_off: daysOffLabels,
             },
@@ -560,8 +579,7 @@ describe('MyAssignmentsCard months', () => {
         const line = byTestId('profitability-my-month')[0]!;
         const table = one('profitability-my-assignments-table');
         expect(line.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        // Nothing moves hours yet: the line of a month in review is text only
-        expect(byTestId('profitability-my-month')[1]!.querySelector('button')).toBeNull();
+        expect(lineButton('2027-01-01').textContent?.trim()).toBe('Move hours');
     });
 
     it('shows no line for an empty list or a final month', async () => {
@@ -729,6 +747,49 @@ describe('MyAssignmentsCard months', () => {
         await flushPromises();
         expect(addNotification).toHaveBeenCalledWith('error', message);
         expect(monthLines()).toEqual([['2027-02-01', 'review']]);
+    });
+
+    it.each([true, false])(
+        'opens Move hours of a month in review and returns focus to it (locks apply: %s)',
+        async (locksApply) => {
+            serveMonths({ ended: [monthRow('2027-01-01', 'review')], locksApply });
+            const card = mountCard();
+            await flushPromises();
+            // Mounted on first use: nothing about the month's entries is asked before
+            expect(card.findComponent(MoveHoursDialog).exists()).toBe(false);
+            expect(calls(`${MONTHS_URL}/2027-01/entries`)).toBe(0);
+
+            lineButton('2027-01-01').focus();
+            lineButton('2027-01-01').click();
+            await flushPromises();
+            const dialog = card.findComponent(MoveHoursDialog);
+            expect(dialog.props('month')).toBe('2027-01-01');
+            expect(dialog.props('show')).toBe(true);
+            expect(calls(`${MONTHS_URL}/2027-01/entries`)).toBe(1);
+
+            one('profitability-move-hours-back').click();
+            await flushPromises();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            expect(dialog.props('show')).toBe(false);
+            expect(document.activeElement).toBe(lineButton('2027-01-01'));
+        }
+    );
+
+    it('focuses the card title when the month of Move hours is gone on leaving', async () => {
+        const state = { ended: [monthRow('2027-01-01', 'review')] as unknown[] };
+        serveMonths(state);
+        const card = mountCard();
+        await flushPromises();
+        lineButton('2027-01-01').focus();
+        lineButton('2027-01-01').click();
+        await flushPromises();
+        state.ended = [];
+        await queryClient.invalidateQueries({ queryKey: ['profitability', 'org-1'] });
+        await flushPromises();
+        card.findComponent(MoveHoursDialog).vm.$emit('close');
+        await flushPromises();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(document.activeElement?.tagName).toBe('H3');
     });
 });
 

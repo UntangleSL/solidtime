@@ -3,11 +3,15 @@ import axios from 'axios';
 import {
     closeMonth,
     fetchMonthDetail,
+    fetchMonthEntries,
     fetchMyMonths,
     formatDeadline,
     monthDetailQueryKey,
+    monthEntriesQueryKey,
+    moveHours,
     myMonthsQueryKey,
     parseMonthDetail,
+    parseMonthEntries,
     parseMonthRow,
     parseMyMonths,
     reopenMonth,
@@ -172,5 +176,93 @@ describe('formats', () => {
 
     it('writes a deadline as D MMM YYYY', () => {
         expect(formatDeadline('2027-02-07')).toBe('7 Feb 2027');
+    });
+});
+
+describe('move hours', () => {
+    function entries(overrides: Record<string, unknown> = {}) {
+        return {
+            data: {
+                month: '2027-01-01',
+                state: 'review',
+                review_ends_on: '2027-03-02',
+                recorded_seconds: 11 * H,
+                available_seconds: null,
+                logged_seconds: 8 * H,
+                entries: [
+                    {
+                        id: 'e-1',
+                        date: '2027-01-11',
+                        description: 'Workshop',
+                        project: { id: 'p-x', name: 'Project X', color: '#ef5350' },
+                        seconds: 8 * H,
+                    },
+                    {
+                        id: 'e-2',
+                        date: '2027-01-12',
+                        description: '',
+                        project: null,
+                        seconds: 3 * H,
+                    },
+                ],
+                targets: [
+                    {
+                        id: 'p-y',
+                        name: 'Project Y',
+                        color: '#42a5f5',
+                        tasks: [{ id: 't-1', name: 'Design' }],
+                    },
+                ],
+                ...overrides,
+            },
+            meta: { today: '2027-02-10' },
+        };
+    }
+
+    it('reads entries, with and without a project, and the targets with their tasks', () => {
+        const { month, ...rest } = entries().data;
+        expect(parseMonthEntries(entries())).toEqual({ month, ...rest });
+    });
+
+    it('drops malformed rows and rejects a malformed month', () => {
+        const parsed = parseMonthEntries(
+            entries({ entries: [{ id: 'e-1' }], targets: [{ id: 'p-y' }] })
+        );
+        expect(parsed?.entries).toEqual([]);
+        expect(parsed?.targets).toEqual([]);
+        expect(parseMonthEntries(null)).toBeNull();
+        expect(parseMonthEntries(entries({ recorded_seconds: null }))).toBeNull();
+        expect(parseMonthEntries(entries({ entries: undefined }))).toBeNull();
+        expect(parseMonthEntries(entries({ review_ends_on: '' }))).toBeNull();
+    });
+
+    it('reads the entries and posts a move on the month’s URLs', async () => {
+        vi.mocked(axios.get).mockResolvedValue({ data: entries() });
+        vi.mocked(axios.post).mockResolvedValue({ status: 204 });
+        await fetchMonthEntries(URL, '2027-01-01');
+        await moveHours(URL, '2027-01-01', { entry_ids: ['e-1'], project_id: 'p-y' });
+        expect(axios.get).toHaveBeenCalledWith(`${URL}/2027-01/entries`);
+        expect(axios.post).toHaveBeenCalledWith(`${URL}/2027-01/move`, {
+            entry_ids: ['e-1'],
+            project_id: 'p-y',
+        });
+    });
+
+    it('throws on a malformed payload and without a URL', async () => {
+        vi.mocked(axios.get).mockResolvedValue({ data: {} });
+        await expect(fetchMonthEntries(URL, '2027-01-01')).rejects.toThrow('Malformed');
+        await expect(
+            moveHours(null, '2027-01-01', { entry_ids: ['e-1'], project_id: 'p-y' })
+        ).rejects.toThrow('No months URL');
+        expect(axios.post).not.toHaveBeenCalled();
+    });
+
+    it('keys the entries under the organization’s profitability key', () => {
+        expect(monthEntriesQueryKey('org-1', '2027-01-01')).toEqual([
+            'profitability',
+            'org-1',
+            'month-entries',
+            '2027-01-01',
+        ]);
     });
 });

@@ -16,6 +16,7 @@ import { paceOf } from './closingMath';
 import DaysOffDialog from './DaysOffDialog.vue';
 import { formatHours, formatHoursNumber, formatMonth } from './format';
 import { t, useWorkPlanningProps } from './labels';
+import MoveHoursDialog from './MoveHoursDialog.vue';
 import {
     overSeconds,
     remainingSeconds,
@@ -34,7 +35,7 @@ import { isNotFound } from './summaryApi';
 // left. Copy comes from the workPlanning prop (employees have no profitability labels, UI-D23).
 // Above the table, one line per ended month that is not final and one for the current month, each
 // with its single action (09.1, UI-D28): closing opens a dialog with the month's figures first,
-// reopening needs no confirmation. Per project a line says whether the person is on pace; hours on
+// reopening needs no confirmation, and a month in review opens "Move hours". Per project a line says whether the person is on pace; hours on
 // other projects and hours nobody assigned are shown too (UI-D31, UI-D34). Nothing is blocked (D-02).
 const workPlanning = useWorkPlanningProps();
 const labels = computed(() => workPlanning.value.labels ?? null);
@@ -209,6 +210,22 @@ function closeSaving(saving: boolean) {
     busyMonth.value = saving ? closingMonth.value : null;
 }
 
+// "Move hours" mounts the same way. Its line stays after a move, and goes when the review has ended.
+const movingMonth = ref<string | null>(null);
+const moveOpening = ref(0);
+const moveOpen = ref(false);
+
+function openMove(month: string) {
+    movingMonth.value = month;
+    moveOpening.value += 1;
+    moveOpen.value = true;
+}
+
+function leaveMove() {
+    moveOpen.value = false;
+    if (movingMonth.value !== null) void focusMonth(movingMonth.value);
+}
+
 const reopenMutation = useReopenMonth();
 
 async function reopen(month: string) {
@@ -271,8 +288,10 @@ async function reopen(month: string) {
                         :loading="busyMonth === month.month"
                         :disabled="busyMonth !== null && busyMonth !== month.month"
                         :number-format="numberFormat"
+                        movable
                         @close="openClose"
-                        @reopen="reopen" />
+                        @reopen="reopen"
+                        @move="openMove" />
                     <MyMonthLine
                         v-if="currentMonth !== null"
                         current
@@ -490,5 +509,11 @@ async function reopen(month: string) {
             @close="leaveClose"
             @closed="closed"
             @saving="closeSaving" />
+        <MoveHoursDialog
+            v-if="movingMonth !== null"
+            :key="moveOpening"
+            :show="moveOpen"
+            :month="movingMonth"
+            @close="leaveMove" />
     </MainContainer>
 </template>

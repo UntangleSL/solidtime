@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviationOf, paceOf, showsHours } from './closingMath';
+import { deviationOf, movePreview, paceOf, showsHours, type PreviewEntry } from './closingMath';
 
 const H = 3600;
 
@@ -80,5 +80,67 @@ describe('showsHours', () => {
         expect(showsHours(0)).toBe(false);
         expect(showsHours(179)).toBe(false);
         expect(showsHours(180)).toBe(true);
+    });
+});
+
+describe('movePreview', () => {
+    const x = { id: 'p-x' };
+    const entries: PreviewEntry[] = [
+        { id: 'e-1', seconds: 8 * H, project: x },
+        { id: 'e-2', seconds: 12 * H, project: x },
+        { id: 'e-3', seconds: 40 * H, project: x },
+        { id: 'e-4', seconds: 3 * H, project: null },
+    ];
+
+    function preview(overrides: Partial<Parameters<typeof movePreview>[0]> = {}) {
+        return movePreview({
+            entries,
+            selectedIds: ['e-1', 'e-2'],
+            seconds: null,
+            targetId: 'p-y',
+            recorded: 152 * H,
+            available: 160 * H,
+            logged: 152 * H,
+            ...overrides,
+        });
+    }
+
+    it('moves whole entries from one project to the other, with the same total', () => {
+        expect(preview()).toEqual({
+            projects: [
+                { id: 'p-x', before: 60 * H, after: 40 * H },
+                { id: 'p-y', before: 0, after: 20 * H },
+            ],
+            total: 152 * H,
+            missing: null,
+        });
+    });
+
+    it('moves only the part of a single entry, and ignores it with several', () => {
+        expect(preview({ selectedIds: ['e-1'], seconds: 2 * H }).projects).toEqual([
+            { id: 'p-x', before: 60 * H, after: 58 * H },
+            { id: 'p-y', before: 0, after: 2 * H },
+        ]);
+        expect(preview({ seconds: 2 * H }).projects[1]?.after).toBe(20 * H);
+    });
+
+    it('counts time without a project as logged once it moves', () => {
+        const result = preview({ selectedIds: ['e-4'], logged: 152 * H });
+        expect(result.projects).toEqual([{ id: 'p-y', before: 0, after: 3 * H }]);
+        expect(result.missing).toEqual({ before: 8 * H, after: 5 * H });
+    });
+
+    it('never shows missing hours below 0, or any without available hours', () => {
+        expect(preview({ selectedIds: ['e-4'], logged: 159 * H }).missing).toEqual({
+            before: H,
+            after: 0,
+        });
+        expect(preview({ selectedIds: ['e-4'], available: null }).missing).toBeNull();
+    });
+
+    it('leaves time already on the target where it is', () => {
+        expect(preview({ selectedIds: ['e-1', 'e-4'], targetId: 'p-x' }).projects).toEqual([
+            { id: 'p-x', before: 60 * H, after: 63 * H },
+        ]);
     });
 });
