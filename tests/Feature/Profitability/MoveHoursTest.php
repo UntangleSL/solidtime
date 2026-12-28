@@ -6,9 +6,11 @@ namespace Tests\Feature\Profitability;
 
 use App\Enums\Role;
 use App\Enums\TimeEntryType;
+use App\Microsoft365\Models\OutlookMeetingLink;
 use App\Models\Member;
 use App\Models\Organization;
 use App\Models\Project;
+use App\Models\Tag;
 use App\Models\Task;
 use App\Models\TimeEntry;
 use App\Models\User;
@@ -19,6 +21,8 @@ use App\Profitability\Closing\ClosingSettings;
 use App\Profitability\Closing\MonthState;
 use App\Profitability\Closing\MoveHoursService;
 use App\Profitability\Closing\ProjectMoveRecorder;
+use App\Profitability\Closing\SplitPermit;
+use App\Profitability\Closing\SplitPlan;
 use App\Profitability\Exceptions\ClosedMonthException;
 use App\Profitability\Http\Controllers\MoveHoursController;
 use App\Profitability\Http\Requests\MoveHoursRequest;
@@ -46,13 +50,15 @@ use Tests\TestCaseWithDatabase;
  * one, to another project; their total never changes and every change of project is recorded. Entries are
  * always created before anybody signs in, because the lock ignores writes without a user.
  *
- * January 2027 is in review from 8 February to 2 March.
+ * January 2027 is in review from 8 February to 2 March, and Madrid is one hour ahead of UTC.
  */
 #[CoversClass(MoveHoursController::class)]
 #[CoversClass(MoveHoursService::class)]
 #[CoversClass(MoveHoursRequest::class)]
 #[CoversClass(ProjectMoveRecorder::class)]
-#[UsesClass(ClosedMonthGuard::class)]
+#[CoversClass(SplitPermit::class)]
+#[CoversClass(SplitPlan::class)]
+#[CoversClass(ClosedMonthGuard::class)]
 #[UsesClass(ClosingCalendar::class)]
 #[UsesClass(ClosingSettings::class)]
 #[UsesClass(ClosingCopy::class)]
@@ -566,5 +572,255 @@ class MoveHoursTest extends TestCaseWithDatabase
         // Assert
         $response->assertOk();
         $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+    }
+
+    /**
+     * @return array<string, array{0: bool, 1: bool}> with tags, imported
+     */
+    public static function splitEntries(): array
+    {
+        return [
+            'without tags' => [false, false],
+            'tagged and imported' => [true, true],
+        ];
+    }
+
+    #[DataProvider('splitEntries')]
+    public function test_moving_part_of_an_entry_leaves_two_consecutive_entries(bool $tagged, bool $imported): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $client = Project::factory()->forOrganization($data->organization)->isPublic()->billable(10000)->create();
+        $tags = $tagged ? [Tag::factory()->forOrganization($data->organization)->create()->getKey()] : null;
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR, [
+            'description' => 'Workshop',
+            'tags' => $tags,
+            'is_imported' => $imported,
+        ]);
+        OutlookMeetingLink::query()->create([
+            'user_id' => $data->member->user_id,
+            'graph_id' => 'workshop',
+            'time_entry_id' => $entry->getKey(),
+            'meeting_starts_at' => '2027-01-11 08:00:00',
+            'meeting_ends_at' => '2027-01-11 16:00:00',
+        ]);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $client->getKey(),
+            'seconds' => 2 * self::HOUR,
+        ]);
+
+        // Assert: the old entry keeps its project and its meeting, shortened at the end
+        $response->assertNoContent();
+        $this->assertDatabaseCount(TimeEntry::class, 2);
+        $kept = $this->fresh($entry);
+        $moved = TimeEntry::query()->where('project_id', '=', $client->getKey())->sole();
+        $this->assertSame($data->x->getKey(), $kept->project_id);
+        $this->assertSame(
+            ['2027-01-11 08:00:00', '2027-01-11 14:00:00', '2027-01-11 14:00:00', '2027-01-11 16:00:00'],
+            array_map(static fn (?Carbon $time): ?string => $time?->utc()->format('Y-m-d H:i:s'), [$kept->start, $kept->end, $moved->start, $moved->end]),
+        );
+        $this->assertSame($entry->getKey(), OutlookMeetingLink::query()->sole()->time_entry_id);
+        foreach ([$kept, $moved] as $piece) {
+            $this->assertSame('Workshop', $piece->description);
+            $this->assertSame($tags, $piece->tags);
+            $this->assertSame(TimeEntryType::Work, $piece->type);
+            $this->assertSame($data->member->getKey(), $piece->member_id);
+            $this->assertSame($data->user->getKey(), $piece->user_id);
+            $this->assertSame($data->organization->getKey(), $piece->organization_id);
+            $this->assertSame($imported, $piece->is_imported);
+        }
+        $this->assertTrue($moved->billable);
+        $this->assertSame(10000, $moved->billable_rate);
+        $this->assertFalse($kept->billable);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 1);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'time_entry_id' => $moved->getKey(),
+            'from_project_id' => $data->x->getKey(),
+            'to_project_id' => $client->getKey(),
+            'seconds' => 2 * self::HOUR,
+            'moved_by_user_id' => $data->user->getKey(),
+        ]);
+    }
+
+    public function test_the_head_moves_when_the_tail_would_start_in_the_next_month(): void
+    {
+        // Arrange: 20:00 on 31 January to 04:00 on 1 February in Madrid
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-31 19:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => 2 * self::HOUR,
+        ]);
+
+        // Assert
+        $response->assertNoContent();
+        $kept = $this->fresh($entry);
+        $moved = TimeEntry::query()->where('project_id', '=', $data->y->getKey())->sole();
+        $this->assertSame('2027-01-31 21:00:00', $kept->start->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame('2027-02-01 03:00:00', $kept->end?->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame('2027-01-31 19:00:00', $moved->start->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame('2027-01-31 21:00:00', $moved->end?->utc()->format('Y-m-d H:i:s'));
+    }
+
+    public function test_a_split_that_would_reach_the_next_month_is_refused(): void
+    {
+        // Arrange: 23:00 on 31 January to 04:00 on 1 February in Madrid
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-31 22:00:00', 5 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => 2 * self::HOUR,
+        ]);
+
+        // Assert
+        $response->assertStatus(422)->assertJsonPath('errors.seconds', ['This entry crosses the end of the month. Move it whole.']);
+        $this->assertDatabaseCount(TimeEntry::class, 1);
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function outOfRange(): array
+    {
+        return [
+            'less than a quarter of an hour' => [899],
+            'more than the entry' => [8 * self::HOUR + 1],
+        ];
+    }
+
+    #[DataProvider('outOfRange')]
+    public function test_a_part_outside_the_entry_is_refused(int $seconds): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => $seconds,
+        ]);
+
+        // Assert
+        $response->assertStatus(422)->assertJsonPath('errors.seconds', ['Enter between 0.25 h and 8 h.']);
+        $this->assertDatabaseCount(TimeEntry::class, 1);
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+    }
+
+    public function test_the_whole_duration_moves_the_entry_and_several_entries_take_no_part(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $first = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $second = $this->workEntry($data->member, $data->x, '2027-01-12 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act + Assert
+        $this->move($data->organization, [
+            'entry_ids' => [$first->getKey(), $second->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => self::HOUR,
+        ])->assertStatus(422)->assertJsonValidationErrors(['seconds']);
+        $this->move($data->organization, [
+            'entry_ids' => [$first->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => 8 * self::HOUR,
+        ])->assertNoContent();
+        $this->assertDatabaseCount(TimeEntry::class, 2);
+        $this->assertSame($data->y->getKey(), $this->fresh($first)->project_id);
+    }
+
+    public function test_a_second_part_is_judged_on_what_is_left(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+        $body = ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey(), 'seconds' => 5 * self::HOUR];
+
+        // Act + Assert
+        $this->move($data->organization, $body)->assertNoContent();
+        $this->move($data->organization, $body)
+            ->assertStatus(422)
+            ->assertJsonPath('errors.seconds', ['Enter between 0.25 h and 3 h.']);
+        $this->assertSame(3 * self::HOUR, $this->secondsOn($data->member, $data->x));
+        $this->assertSame(5 * self::HOUR, $this->secondsOn($data->member, $data->y));
+    }
+
+    public function test_after_a_split_the_person_still_cannot_resize_the_entry(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+        $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $data->y->getKey(),
+            'seconds' => 2 * self::HOUR,
+        ])->assertNoContent();
+
+        // Act
+        $response = $this->edit($data->organization, $data->user, $entry, [
+            'start' => '2027-01-11T08:00:00Z',
+            'end' => '2027-01-11T13:00:00Z',
+        ]);
+
+        // Assert
+        $response->assertStatus(400)->assertJsonPath('key', 'time_entry_month_closed');
+        $this->assertSame('2027-01-11 14:00:00', $this->fresh($entry)->end?->utc()->format('Y-m-d H:i:s'));
+    }
+
+    public function test_a_split_permit_covers_one_object_with_exactly_those_times(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $id = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR)->getKey();
+        $this->actAs($data->user);
+        $permit = app(SplitPermit::class);
+        $entry = TimeEntry::query()->findOrFail($id);
+        $start = $entry->start->copy();
+        $end = $start->copy()->addHours(6);
+        $permit->allow($entry, $start, $end);
+        $refused = function (TimeEntry $changed): bool {
+            try {
+                $changed->save();
+            } catch (ClosedMonthException) {
+                return true;
+            }
+
+            return false;
+        };
+
+        // Act + Assert: another object of the same row, other times and another attribute stay refused
+        $other = TimeEntry::query()->findOrFail($id);
+        $other->end = $end->copy();
+        $this->assertTrue($refused($other));
+        $entry->end = $end->copy()->subHour();
+        $this->assertTrue($refused($entry));
+        $entry->end = $end->copy();
+        $entry->description = 'Something else';
+        $this->assertTrue($refused($entry));
+
+        // Exactly what was allowed is written, and nothing once the permit is forgotten
+        $entry->description = '';
+        $this->assertFalse($refused($entry));
+        $permit->forget($entry);
+        $entry->end = $end->copy()->subHour();
+        $this->assertTrue($refused($entry));
     }
 }

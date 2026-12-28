@@ -9,6 +9,7 @@ use App\Models\TimeEntry;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Closing\ClosedMonthGuard;
 use App\Profitability\Closing\ProjectMoveRecorder;
+use App\Profitability\Closing\SplitPermit;
 use App\Profitability\Console\RenewPeriodsCommand;
 use App\Profitability\Console\ReportNonBillableCommand;
 use App\Profitability\Http\Middleware\AtomicBulkTimeEntries;
@@ -45,6 +46,8 @@ class ProfitabilityServiceProvider extends ServiceProvider
         $this->app->bind(ConsumptionQuery::class, fn (Application $app): ConsumptionQuery => new ConsumptionQuery(
             $app->make(TimezoneService::class),
         ));
+        // Phase 9.1 P-06: shared by MoveHoursService and the guard within one request, never beyond it.
+        $this->app->scoped(SplitPermit::class);
     }
 
     public function boot(Router $router): void

@@ -39,7 +39,10 @@ use Illuminate\Support\Facades\Auth;
  *  - stopping a running timer, in every state (O-05);
  *  - in Closed and Review, the member moving the own entry to another project, with the task and the
  *    billable flag that follow it (O-04, P-03): never to no project, never to or from an absence project,
- *    which would change the person's total.
+ *    which would change the person's total;
+ *  - in Closed and Review, the two writes that split one of the member's own entries (P-06), as far as
+ *    SplitPermit allows them: the new start and end of the old entry, and the new entry, which has to pass
+ *    the conditions of a project move. Nothing else is relaxed and Final stays closed.
  *
  * Bulk query updates fire no model events and are not judged: core only uses them to reassign members,
  * clients and billable rates, never hours, dates or projects (O-08).
@@ -65,6 +68,7 @@ class ClosedMonthGuard
         private readonly ClosingSettings $settings,
         private readonly PermissionStore $permissionStore,
         private readonly LoggedHoursQuery $loggedHours,
+        private readonly SplitPermit $splitPermit,
     ) {}
 
     /**
@@ -89,9 +93,14 @@ class ClosedMonthGuard
 
         if (! $entry->exists) {
             $lock = $this->firstLock($user, [$this->newPlace($entry)]);
-            if ($lock !== null) {
+            if ($lock === null) {
+                return;
+            }
+            // The only creation a locked month accepts is the second piece of a split, outside Final
+            if ($lock['state'] === MonthState::Final || ! $this->splitPermit->covers($entry)) {
                 throw $this->refusal($lock);
             }
+            $this->assertOwnMoveBetweenWorkProjects($entry, $lock);
 
             return;
         }
@@ -103,6 +112,11 @@ class ClosedMonthGuard
 
         $lock = $this->firstLock($user, [$this->storedPlace($entry), $this->newPlace($entry)]);
         if ($lock === null) {
+            return;
+        }
+        if ($lock['state'] !== MonthState::Final && $this->isPermittedSplit($entry, $changed)) {
+            $this->assertOwnWorkTime($entry, $lock);
+
             return;
         }
         if ($lock['state'] === MonthState::Final || ! $this->isProjectChange($changed)) {
@@ -248,6 +262,34 @@ class ClosedMonthGuard
     {
         return array_diff($changed, self::PROJECT_FIELDS) === []
             && (! in_array('billable', $changed, true) || in_array('project_id', $changed, true));
+    }
+
+    /**
+     * The old piece of a split: only its times change, to exactly the ones the permit names.
+     *
+     * @param  list<string>  $changed
+     */
+    private function isPermittedSplit(TimeEntry $entry, array $changed): bool
+    {
+        return array_diff($changed, ['start', 'end']) === [] && $this->splitPermit->covers($entry);
+    }
+
+    /**
+     * The conditions of shortening an entry for a split: the member's own time, and not absence time. An
+     * entry without a project can be split too.
+     *
+     * @param  array{organization: Organization, month: string, state: MonthState, own: bool}  $lock
+     *
+     * @throws ClosedMonthException
+     */
+    private function assertOwnWorkTime(TimeEntry $entry, array $lock): void
+    {
+        if (! $lock['own']) {
+            throw $this->refusal($lock);
+        }
+        if (in_array($entry->project_id, $this->loggedHours->absenceProjectIds($lock['organization']), true)) {
+            throw new ClosedMonthException('absence_project', $lock['month']);
+        }
     }
 
     /**

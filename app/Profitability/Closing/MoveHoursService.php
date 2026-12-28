@@ -22,6 +22,7 @@ use App\Service\PermissionStore;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -31,8 +32,9 @@ use InvalidArgumentException;
  * moving it there. Called by MoveHoursController for the caller's own member only; callers pass a member
  * already resolved inside the organization.
  *
- * A move changes the project of finished work time and what follows it (task, client, billable and rate),
- * never start or end, so the person's total does not change. It is all or nothing, and allowed for every
+ * A move changes the project of finished work time and what follows it (task, client, billable and rate).
+ * Moving part of one entry splits it into two consecutive entries that cover exactly the old time (P-06,
+ * SplitPlan), so the person's total does not change either way. It is all or nothing, and allowed for every
  * role until the month is final; after that Owner and Admin use the normal editor. Time on absence projects
  * is neither listed, moved nor a target, because moving it would change the total. Entries are matched by
  * organization, member and month together, so an unknown, a foreign and a changed id answer the same.
@@ -44,6 +46,9 @@ use InvalidArgumentException;
  */
 class MoveHoursService
 {
+    /** The least that can be split off an entry: a quarter of an hour. */
+    public const int MIN_PART_SECONDS = 900;
+
     public function __construct(
         private readonly ClosingSettings $settings,
         private readonly ConsumptionQuery $consumption,
@@ -51,6 +56,8 @@ class MoveHoursService
         private readonly AvailabilityService $availability,
         private readonly PermissionStore $permissionStore,
         private readonly BillingContract $billingContract,
+        private readonly SplitPermit $splitPermit,
+        private readonly ProjectMoveRecorder $recorder,
     ) {}
 
     /**
@@ -107,7 +114,7 @@ class MoveHoursService
      * Moves the listed entries of the person to the project, all of them or none.
      *
      * @param  list<string>  $entryIds  distinct ids
-     * @param  int|null  $seconds  how much of the one listed entry moves; null moves whole entries
+     * @param  int|null  $seconds  how much of the one listed entry moves; null or its duration moves it whole
      *
      * @throws ModelNotFoundException<MemberMonthClosure> for a month without a lock or in the future
      * @throws ValidationException on `month`, `entry_ids`, `project_id`, `task_id` or `seconds`
@@ -152,20 +159,70 @@ class MoveHoursService
                 $projectIds[] = $entry->project_id;
                 $taskIds[] = $entry->task_id;
 
-                if ($seconds !== null && $seconds !== self::duration($entry)) {
-                    throw self::invalid('seconds', 'profitability.my_assignments.move.errors.part_range', [
-                        'h' => ClosingCopy::hours(self::duration($entry)),
-                    ]);
+                if ($seconds === null || $seconds === self::duration($entry)) {
+                    $this->assign($entry, $target, $task, $canSetBillable);
+                    $entry->save();
+                } else {
+                    $this->movePart($entry, $seconds, $target, $task, $canSetBillable);
                 }
-
-                $this->assign($entry, $target, $task, $canSetBillable);
-                $entry->save();
             }
 
             return [array_filter($projectIds), array_filter($taskIds)];
         });
 
         $this->recalculateSpentTime($projectIds, $taskIds);
+    }
+
+    /**
+     * Splits the locked entry: it keeps its project (and its Outlook link) with the rest of the time, and a
+     * new entry with the same description, tags, type and person takes `seconds` to the target. The pieces
+     * cover exactly the old time, so core's overlap check is not run.
+     *
+     * @throws ValidationException on `seconds`
+     */
+    private function movePart(TimeEntry $entry, int $seconds, Project $target, ?Task $task, bool $canSetBillable): void
+    {
+        $duration = self::duration($entry);
+        $end = $entry->end;
+        if ($end === null || $seconds < self::MIN_PART_SECONDS || $seconds > $duration) {
+            throw self::invalid('seconds', 'profitability.my_assignments.move.errors.part_range', [
+                'h' => ClosingCopy::hours($duration),
+            ]);
+        }
+        $plan = SplitPlan::for($entry->start->toImmutable(), $end->toImmutable(), $seconds, $this->consumption->timezone()->getName());
+        if ($plan === null) {
+            throw self::invalid('seconds', 'profitability.my_assignments.move.errors.month_boundary');
+        }
+
+        $piece = new TimeEntry;
+        $piece->organization_id = $entry->organization_id;
+        $piece->user_id = $entry->user_id;
+        $piece->member_id = $entry->member_id;
+        $piece->description = $entry->description;
+        $piece->tags = $entry->tags;
+        $piece->type = $entry->type;
+        $piece->is_imported = $entry->is_imported;
+        $piece->start = Carbon::instance($plan->movedStart);
+        $piece->end = Carbon::instance($plan->movedEnd);
+        // A new entry: without billable rates it can not be billable, as in core's create
+        $piece->billable = false;
+        $this->assign($piece, $target, $task, $canSetBillable);
+
+        // Without the permit the guard refuses both writes; it never outlives them
+        $this->splitPermit->allow($entry, $plan->keptStart, $plan->keptEnd);
+        $this->splitPermit->allow($piece, $plan->movedStart, $plan->movedEnd);
+        try {
+            $entry->start = Carbon::instance($plan->keptStart);
+            $entry->end = Carbon::instance($plan->keptEnd);
+            $entry->save();
+            $piece->save();
+        } finally {
+            $this->splitPermit->forget($entry);
+            $this->splitPermit->forget($piece);
+        }
+
+        // Neither write changes a project, so the updated listener sees nothing: the record is written here
+        $this->recorder->record($piece, $entry->project_id);
     }
 
     /**
