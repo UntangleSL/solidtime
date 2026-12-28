@@ -97,6 +97,22 @@ class ProfitabilityLangTest extends TestCase
         'admin.calendars.person_select_aria',
         'admin.days_off.type_works', 'admin.days_off.type_day_off', 'admin.days_off.open_aria',
         'admin.people.kpi.absence_hours_caption', 'admin.people.columns.absence_tooltip',
+        // Phase 9.1 (09.1-01 inventory): month closing, move hours, month review, plan vs actual.
+        // Each new group is anchored by some of its leaf keys, because the list holds flat keys only
+        'my_assignments.pace.behind', 'my_assignments.other_projects', 'my_assignments.unassigned',
+        'my_assignments.month.open_ended', 'my_assignments.month.closed_exempt',
+        'my_assignments.month.review_exempt', 'my_assignments.month.close_aria',
+        'my_assignments.close.consequence', 'my_assignments.close.consequence_no_review',
+        'my_assignments.close.errors.deadline',
+        'my_assignments.move.part_helper', 'my_assignments.move.empty_body',
+        'my_assignments.move.errors.changed',
+        'assignments.review.state.none', 'assignments.review.columns.pace',
+        'assignments.review.pace_behind', 'assignments.review.moves.in_other',
+        'occupancy.cell.logged_of', 'occupancy.team', 'occupancy.state.review',
+        'occupancy.legend_past', 'occupancy.sort_past_tooltip',
+        'admin.closing.first_month_fixed', 'admin.closing.preview.final',
+        'admin.closing.effect.unlocked', 'admin.closing.effect.final', 'admin.closing.confirm.body',
+        'closing.errors.bulk', 'days_off.errors.month_closed', 'days_off.month_closed_hint',
     ];
 
     public function test_english_and_spanish_files_have_exactly_the_same_nested_keys(): void
@@ -191,7 +207,7 @@ class ProfitabilityLangTest extends TestCase
 
         // Assert
         $this->assertSame([], $missing);
-        $this->assertGreaterThanOrEqual(420, count($english));
+        $this->assertGreaterThanOrEqual(605, count($english));
     }
 
     /**
