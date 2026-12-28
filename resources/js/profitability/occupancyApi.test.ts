@@ -12,6 +12,7 @@ import {
     parseOccupancy,
     parseOccupancyRow,
     parseWindowLength,
+    pastDeviation,
     readStoredWindowLength,
     sortRows,
     storeWindowLength,
@@ -103,6 +104,20 @@ function month(overrides: Record<string, unknown> = {}) {
         available_seconds: 120 * H,
         assigned_seconds: 32 * H,
         logged_seconds: 10 * H,
+        missing_seconds: null,
+        ...overrides,
+    };
+}
+
+function teamMonth(overrides: Record<string, unknown> = {}) {
+    return {
+        month: '2027-03-01',
+        available_seconds: 240 * H,
+        assigned_seconds: 160 * H,
+        free_seconds: 80 * H,
+        missing_seconds: 8 * H,
+        total_assigned_seconds: 170 * H,
+        total_logged_seconds: 152 * H,
         ...overrides,
     };
 }
@@ -130,6 +145,8 @@ describe('parseOccupancy', () => {
                     free_seconds: 84 * H,
                     over_count: 1,
                 },
+                month_states: { '2027-02-01': 'review', '2027-03-01': 'open' },
+                team: [teamMonth()],
             },
         });
         expect(parsed).toEqual({
@@ -145,6 +162,7 @@ describe('parseOccupancy', () => {
                             available_seconds: 120 * H,
                             assigned_seconds: 32 * H,
                             logged_seconds: null,
+                            missing_seconds: null,
                         },
                     ],
                 },
@@ -161,8 +179,29 @@ describe('parseOccupancy', () => {
                     free_seconds: 84 * H,
                     over_count: 1,
                 },
+                month_states: { '2027-02-01': 'review', '2027-03-01': 'open' },
+                team: [teamMonth()],
             },
         });
+    });
+
+    it('keeps missing hours and reads an unknown month state as none', () => {
+        const parsed = parseOccupancy({
+            data: [{ member_id: 'm-1', name: 'Ana', months: [month({ missing_seconds: 8 * H })] }],
+            meta: {
+                month_states: { '2027-01-01': null, '2027-02-01': 'final', '2027-03-01': 'closed' },
+                team: [teamMonth({ missing_seconds: 'x', total_logged_seconds: null }), 'nope', {}],
+            },
+        });
+        expect(parsed?.data[0]?.months[0]?.missing_seconds).toBe(8 * H);
+        expect(parsed?.meta.month_states).toEqual({
+            '2027-01-01': null,
+            '2027-02-01': 'final',
+            '2027-03-01': null,
+        });
+        expect(parsed?.meta.team).toEqual([
+            teamMonth({ missing_seconds: null, total_logged_seconds: null }),
+        ]);
     });
 
     it('returns null when data is not a list', () => {
@@ -202,6 +241,7 @@ describe('parseOccupancy', () => {
                         available_seconds: null,
                         assigned_seconds: 0,
                         logged_seconds: null,
+                        missing_seconds: null,
                     },
                 ],
             },
@@ -213,6 +253,8 @@ describe('parseOccupancy', () => {
             current_month: null,
             today: null,
             kpi: null,
+            month_states: {},
+            team: [],
         });
     });
 
@@ -262,6 +304,12 @@ describe('overMonthCount and freeForSort', () => {
     it('counts only the months over capacity', () => {
         expect(overMonthCount(row)).toBe(2);
         expect(overMonthCount({ ...row, months: [] })).toBe(0);
+    });
+
+    it('counts only the current and coming months once the current one is known', () => {
+        expect(overMonthCount(row, '2027-03-01')).toBe(2);
+        expect(overMonthCount(row, '2027-04-01')).toBe(1);
+        expect(overMonthCount(row, '2027-06-01')).toBe(0);
     });
 
     it('free hours for sorting: negative when over, null without a working week or month', () => {
@@ -319,5 +367,52 @@ describe('sortRows', () => {
     it('same name sorts by member id', () => {
         const twins = [person('m-b', 'Ana', 1, 0), person('m-a', 'Ana', 1, 0)];
         expect(sortRows(twins, { by: 'name' }).map((row) => row.member_id)).toEqual(['m-a', 'm-b']);
+    });
+});
+
+describe('past months', () => {
+    function person(name: string, assigned: number, logged: number | null) {
+        return {
+            member_id: name,
+            name,
+            is_placeholder: false,
+            months: [month({ assigned_seconds: assigned, logged_seconds: logged })],
+        } satisfies OccupancyRow;
+    }
+
+    it('compares logged with assigned, nothing logged counting as 0', () => {
+        expect(pastDeviation(month({ assigned_seconds: 40 * H, logged_seconds: 52 * H }))).toEqual({
+            kind: 'over',
+            seconds: 12 * H,
+        });
+        expect(pastDeviation(month({ assigned_seconds: 40 * H, logged_seconds: null }))).toEqual({
+            kind: 'under',
+            seconds: 40 * H,
+        });
+        expect(pastDeviation(month({ assigned_seconds: 40 * H, logged_seconds: 40 * H }))).toEqual({
+            kind: 'match',
+            seconds: 0,
+        });
+    });
+
+    it('sorts a past month by deviation, highest above plan first, ties by name', () => {
+        const rows = [
+            person('Dan', 100 * H, 80 * H),
+            person('Carla', 100 * H, 100 * H + 60),
+            person('Bo', 100 * H, 130 * H),
+            person('Eve', 0, 10 * H),
+            person('Ana', 100 * H, 100 * H),
+            { member_id: 'Zoe', name: 'Zoe', is_placeholder: false, months: [] },
+        ];
+        // Carla's one minute shows as "As planned", so she ties with Ana
+        expect(
+            sortRows(rows, { by: 'month', month: '2027-03-01' }, '2027-04-01').map(
+                (row) => row.name
+            )
+        ).toEqual(['Bo', 'Eve', 'Ana', 'Carla', 'Dan', 'Zoe']);
+        // The same month, still the current one, sorts by free hours
+        expect(sortRows(rows, { by: 'month', month: '2027-03-01' }, '2027-03-01')[0]?.name).toBe(
+            'Eve'
+        );
     });
 });

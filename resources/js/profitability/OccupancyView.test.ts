@@ -76,11 +76,19 @@ const labels = {
             full: 'No free hours',
             none: 'No available hours',
             logged: 'Logged :h',
+            logged_of: ':logged of :assigned',
+            above_plan: ':n h above plan',
+            below_plan: ':n h below plan',
+            as_planned: 'As planned',
+            no_plan: 'No plan',
+            missing: 'Missing :n h',
         },
         no_working_week: 'No working week',
         row_flag: 'Over-allocated in :n months',
         over_tooltip: 'Assigned hours are above available hours.',
         sort_tooltip: 'Sort by free hours',
+        sort_past_tooltip: 'Sort by deviation from the plan',
+        state: { provisional: 'Provisional', review: 'In review' },
         filter: 'Filter people',
         filter_empty: 'No people match this filter.',
         empty_title: 'No one to show yet',
@@ -126,6 +134,7 @@ type Cell = {
     available_seconds: number | null;
     assigned_seconds: number;
     logged_seconds: number | null;
+    missing_seconds: number | null;
 };
 
 /** Six months; the first two (March current, so February-style past is not in view) carry logs. */
@@ -135,6 +144,7 @@ function months(overrides: Partial<Cell>[] = []): Cell[] {
         available_seconds: 120 * H,
         assigned_seconds: 32 * H,
         logged_seconds: index === 0 ? 10 * H : null,
+        missing_seconds: null,
         ...(overrides[index] ?? {}),
     }));
 }
@@ -955,6 +965,146 @@ describe('OccupancyView', () => {
             expect(query('profitability-occupancy-table')?.getAttribute('style')).toContain(
                 'repeat(6, minmax(136px, 1fr))'
             );
+        });
+    });
+
+    // UI-D38: a past month says what happened. The window starts in January; March is running
+    describe('past months', () => {
+        const PAST_WINDOW = ['2027-01-01', '2027-02-01', '2027-03-01'];
+
+        function pastMonths(january: Partial<Cell> = {}, february: Partial<Cell> = {}): Cell[] {
+            return PAST_WINDOW.map((month, index) => ({
+                month,
+                available_seconds: 160 * H,
+                assigned_seconds: 160 * H,
+                logged_seconds: index === 2 ? 10 * H : 160 * H,
+                missing_seconds: null,
+                ...(index === 0 ? january : index === 1 ? february : {}),
+            }));
+        }
+
+        const PAST_META = {
+            from: '2027-01',
+            months: PAST_WINDOW,
+            month_states: {
+                '2027-01-01': 'final',
+                '2027-02-01': 'review',
+                '2027-03-01': 'open',
+            },
+        };
+
+        async function show(rows: unknown[], meta: Record<string, unknown> = {}) {
+            share();
+            respond(rows, {}, { ...PAST_META, ...meta });
+            mountView();
+            await settle();
+        }
+
+        function lines(month: string, row = 0): string[] {
+            const past = query(
+                'profitability-occupancy-past',
+                cell(all('profitability-occupancy-row')[row] as HTMLElement, month)
+            ) as HTMLElement;
+            return Array.from(past.children).map((line) => clean(line.textContent));
+        }
+
+        it('shows logged of assigned, the deviation and amber missing hours, without a meter', async () => {
+            await show([
+                person({
+                    months: pastMonths(
+                        { logged_seconds: 172 * H, missing_seconds: 0 },
+                        { logged_seconds: 152 * H, missing_seconds: 8 * H }
+                    ),
+                }),
+            ]);
+
+            expect(lines('2027-01-01')).toEqual(['172 h of 160 h', '12 h above plan']);
+            expect(lines('2027-02-01')).toEqual([
+                '152 h of 160 h',
+                '8 h below plan',
+                'Missing 8 h',
+            ]);
+            const row = all('profitability-occupancy-row')[0] as HTMLElement;
+            const february = cell(row, '2027-02-01');
+            expect(february.getAttribute('data-status')).toBe('past');
+            expect(february.querySelector('[role="meter"]')).toBeNull();
+            expect(february.innerHTML).not.toContain('text-red');
+            const missing = query('profitability-occupancy-missing', february) as HTMLElement;
+            expect(missing.className).toContain('text-amber-800');
+            expect(missing.className).toContain('font-semibold');
+            expect(missing.querySelector('svg')).not.toBeNull();
+            expect(query('profitability-occupancy-deviation', february)?.className).toContain(
+                'text-text-secondary'
+            );
+            // The month still running keeps the planning lines and never shows missing hours
+            const march = cell(row, '2027-03-01');
+            expect(query('profitability-occupancy-past', march)).toBeNull();
+            expect(query('profitability-occupancy-missing', march)).toBeNull();
+            expect(text('profitability-occupancy-logged', march)).toBe('Logged 10 h');
+        });
+
+        it('says "As planned" and "No plan", and keeps both lines without a working week', async () => {
+            await show([
+                person({
+                    months: pastMonths(
+                        { assigned_seconds: 0, logged_seconds: 152 * H },
+                        { available_seconds: null }
+                    ),
+                }),
+            ]);
+
+            expect(lines('2027-01-01')).toEqual(['Logged 152 h', 'No plan']);
+            expect(lines('2027-02-01')).toEqual(['160 h of 160 h', 'As planned']);
+            expect(query('profitability-occupancy-no-working-week')).toBeNull();
+        });
+
+        it('labels the past months that can still change, and nothing for final or unlocked ones', async () => {
+            await show([person({ months: pastMonths() })]);
+            const headers = () =>
+                all('profitability-occupancy-month-header').map((header) =>
+                    text('profitability-occupancy-month-state', header)
+                );
+            expect(headers()).toEqual(['', 'In review', '']);
+
+            wrapper?.unmount();
+            await show([person({ months: pastMonths() })], {
+                month_states: { '2027-01-01': null, '2027-02-01': 'open', '2027-03-01': 'open' },
+            });
+            expect(headers()).toEqual(['', 'Provisional', '']);
+        });
+
+        it('sorts a past month header by deviation and says so in its tooltip', async () => {
+            const logged = (seconds: number) => pastMonths({}, { logged_seconds: seconds });
+            await show([
+                person({ months: logged(150 * H) }),
+                person({ member_id: 'm-2', name: 'Bo', months: logged(170 * H) }),
+                person({ member_id: 'm-3', name: 'Carla', months: logged(160 * H) }),
+            ]);
+
+            const february = all('profitability-occupancy-month-header')[1] as HTMLElement;
+            const button = query('profitability-occupancy-sort-month', february) as HTMLElement;
+            button.click();
+            await settle();
+            expect(rowNames()).toEqual(['Bo', 'Carla', 'Ana']);
+            expect(february.getAttribute('aria-sort')).toBe('descending');
+
+            button.dispatchEvent(new FocusEvent('focus'));
+            await settle();
+            expect(document.body.textContent).toContain('Sort by deviation from the plan');
+        });
+
+        it('flags only over-allocation of the current and coming months', async () => {
+            await show([
+                person({
+                    months: pastMonths(
+                        { assigned_seconds: 200 * H },
+                        { assigned_seconds: 200 * H }
+                    ),
+                }),
+            ]);
+
+            expect(query('profitability-occupancy-row-flag')).toBeNull();
+            expect(query('profitability-occupancy-over')).toBeNull();
         });
     });
 });

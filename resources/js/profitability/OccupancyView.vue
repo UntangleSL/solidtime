@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { Link } from '@inertiajs/vue3';
-import { ChevronLeft, ChevronRight, CircleAlert, OctagonAlert, Search } from '@lucide/vue';
+import {
+    ChevronLeft,
+    ChevronRight,
+    CircleAlert,
+    OctagonAlert,
+    Search,
+    TriangleAlert,
+} from '@lucide/vue';
 import Card from '@/Components/Common/Card.vue';
 import StatCard from '@/Components/Common/StatCard.vue';
 import TableHeading from '@/Components/Common/TableHeading.vue';
@@ -25,6 +32,7 @@ import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import { getCurrentOrganizationId } from '@/utils/useUser';
 import AllocationMeter from './AllocationMeter.vue';
 import PersonAssignmentsDialog from './PersonAssignmentsDialog.vue';
+import { showsHours, type Deviation } from './closingMath';
 import { formatHours, formatHoursNumber, formatMonth } from './format';
 import {
     readQueryParam,
@@ -33,12 +41,14 @@ import {
     useProfitabilityProps,
     useViewToolbarTarget,
 } from './labels';
-import { isCurrentMonth, monthKey, shiftWindow, windowLabel } from './monthWindow';
+import { isCurrentMonth, isPastMonth, monthKey, shiftWindow, windowLabel } from './monthWindow';
 import {
     cellStatus,
     DEFAULT_OCCUPANCY_WINDOW_LENGTH,
     OCCUPANCY_WINDOW_LENGTHS,
+    overMonthCount,
     parseWindowLength,
+    pastDeviation,
     readStoredWindowLength,
     sortRows,
     storeWindowLength,
@@ -55,7 +65,8 @@ import {
 // logged hours. Owner, Admin and every project manager: the page lists this tab only when the
 // server's `views` carries `occupancy`, and the endpoint answers 404 to anybody else. Hours only, and
 // the month cells never break hours down by project (UI-D18). Over capacity is red, always with icon
-// and words (UI-D16). A person's name (not a placeholder's) is a button that opens the per-person
+// and words (UI-D16). Past months show what happened instead (UI-D38): logged of assigned, the
+// deviation in neutral text and, in amber, the missing hours (UI-D40). A person's name (not a placeholder's) is a button that opens the per-person
 // editor, PersonAssignmentsDialog (owner request 2026-12-03); the month cells stay plain.
 const profitability = useProfitabilityProps();
 const labels = computed(() => profitability.value.labels ?? null);
@@ -150,6 +161,19 @@ function isCurrent(month: string): boolean {
     return currentMonth.value !== null && isCurrentMonth(month, currentMonth.value);
 }
 
+function isPast(month: string): boolean {
+    return currentMonth.value !== null && isPastMonth(month, currentMonth.value);
+}
+
+/** The second header line of a past month that can still change (UI-SPEC "Month header"). */
+function stateText(month: string): string | null {
+    if (!isPast(month)) return null;
+    const state = meta.value?.month_states[month];
+    if (state === 'open') return label('occupancy.state.provisional');
+    if (state === 'review') return label('occupancy.state.review');
+    return null;
+}
+
 const kpi = computed(() => {
     const figures = meta.value?.kpi;
     if (!figures) return null;
@@ -176,6 +200,7 @@ function cellOf(row: OccupancyRow, month: string): OccupancyMonth {
             available_seconds: null,
             assigned_seconds: 0,
             logged_seconds: null,
+            missing_seconds: null,
         }
     );
 }
@@ -210,8 +235,47 @@ function meterText(cell: OccupancyMonth, status: CellStatus): string {
     });
 }
 
+/** The lines of a past month, for one person or for the team. */
+interface PastFigures {
+    /** Logged of assigned, or just what was logged without a plan. */
+    summary: string;
+    deviation: string;
+    /** Only above zero. */
+    missing: string | null;
+}
+
+function deviationText({ kind, seconds }: Deviation): string {
+    if (kind === 'match') return label('occupancy.cell.as_planned');
+    const path = kind === 'over' ? 'occupancy.cell.above_plan' : 'occupancy.cell.below_plan';
+    return label(path, { n: hoursNumber(seconds) });
+}
+
+function pastFigures(
+    assigned: number,
+    logged: number,
+    deviation: Deviation,
+    missing: number | null
+): PastFigures {
+    const planned = assigned > 0;
+    return {
+        summary: planned
+            ? label('occupancy.cell.logged_of', {
+                  logged: hours(logged),
+                  assigned: hours(assigned),
+              })
+            : label('occupancy.cell.logged', { h: hours(logged) }),
+        deviation: planned ? deviationText(deviation) : label('occupancy.cell.no_plan'),
+        missing:
+            missing !== null && showsHours(missing)
+                ? label('occupancy.cell.missing', { n: hoursNumber(missing) })
+                : null,
+    };
+}
+
 interface OccupancyCell {
     month: string;
+    /** Set for a past month, which shows these lines instead of the ones below. */
+    past: PastFigures | null;
     assigned: string;
     available: string;
     assignedSeconds: number;
@@ -225,7 +289,7 @@ interface OccupancyCell {
 interface OccupancyTableRow {
     row: OccupancyRow;
     cells: OccupancyCell[];
-    /** Months over capacity in the window (the row flag), 0 for none. */
+    /** Current and coming months over capacity in the window (the row flag), 0 for none. */
     overMonths: number;
 }
 
@@ -234,6 +298,14 @@ function buildCell(row: OccupancyRow, month: string): OccupancyCell {
     const status = statusOf(cell);
     return {
         month,
+        past: isPast(month)
+            ? pastFigures(
+                  cell.assigned_seconds,
+                  cell.logged_seconds ?? 0,
+                  pastDeviation(cell),
+                  cell.missing_seconds
+              )
+            : null,
         assigned: hours(cell.assigned_seconds),
         available: hours(cell.available_seconds ?? 0),
         assignedSeconds: cell.assigned_seconds,
@@ -249,7 +321,8 @@ function buildCell(row: OccupancyRow, month: string): OccupancyCell {
 }
 
 // Sort: name ascending by default; a month header sorts by that month's free hours, most free first,
-// so a project manager sees whom to assign. A month that leaves the window falls back to name.
+// so a project manager sees whom to assign, and a past one by deviation, most above plan first. A month
+// that leaves the window falls back to name.
 const sort = ref<OccupancySort>({ by: 'name' });
 
 const activeSort = computed<OccupancySort>(() => {
@@ -291,7 +364,7 @@ const visibleRows = computed<OccupancyRow[]>(() => {
         needle === ''
             ? rows.value
             : rows.value.filter((row) => row.name.toLocaleLowerCase().includes(needle));
-    return sortRows(matching, activeSort.value);
+    return sortRows(matching, activeSort.value, currentMonth.value);
 });
 
 // Nobody listed has a working week in any visible month: no available hours to show at all.
@@ -304,14 +377,11 @@ const isEmpty = computed(
 const filterEmpty = computed(() => filterText.value !== '' && visibleRows.value.length === 0);
 
 const tableRows = computed<OccupancyTableRow[]>(() =>
-    visibleRows.value.map((row) => {
-        const cells = months.value.map((month) => buildCell(row, month));
-        return {
-            row,
-            cells,
-            overMonths: cells.filter((cell) => cell.status.kind === 'over').length,
-        };
-    })
+    visibleRows.value.map((row) => ({
+        row,
+        cells: months.value.map((month) => buildCell(row, month)),
+        overMonths: overMonthCount(row, currentMonth.value),
+    }))
 );
 
 // Only Owner/Admin reach Settings (their `views` carry it); project managers see the text only.
@@ -357,6 +427,8 @@ const PERSON_BUTTON =
     'min-w-0 text-left rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const HEADER_NUMBER = `${HEADER} text-right`;
 const OVER = 'text-red-700 dark:text-red-400';
+const MISSING =
+    'inline-flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-400';
 const LINK = 'text-accent-500 dark:text-accent-400 hover:underline';
 const SORT_BUTTON =
     'rounded-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -593,10 +665,24 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                                         class="block text-xs">
                                                         {{ label('common.this_month_suffix') }}
                                                     </span>
+                                                    <span
+                                                        v-else-if="stateText(month)"
+                                                        class="block text-xs"
+                                                        data-testid="profitability-occupancy-month-state">
+                                                        {{ stateText(month) }}
+                                                    </span>
                                                 </button>
                                             </TooltipTrigger>
                                             <TooltipContent>
-                                                <p>{{ label('occupancy.sort_tooltip') }}</p>
+                                                <p>
+                                                    {{
+                                                        label(
+                                                            isPast(month)
+                                                                ? 'occupancy.sort_past_tooltip'
+                                                                : 'occupancy.sort_tooltip'
+                                                        )
+                                                    }}
+                                                </p>
                                             </TooltipContent>
                                         </Tooltip>
                                     </div>
@@ -685,9 +771,33 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                         ]"
                                         data-testid="profitability-occupancy-cell"
                                         :data-month="cell.month"
-                                        :data-status="cell.status.kind">
+                                        :data-status="cell.past ? 'past' : cell.status.kind">
                                         <div
-                                            v-if="cell.status.kind === 'no_week'"
+                                            v-if="cell.past"
+                                            class="flex flex-col items-end gap-1"
+                                            data-testid="profitability-occupancy-past">
+                                            <span
+                                                class="text-base text-text-primary"
+                                                data-testid="profitability-occupancy-summary">
+                                                {{ cell.past.summary }}
+                                            </span>
+                                            <span
+                                                class="text-xs text-text-secondary"
+                                                data-testid="profitability-occupancy-deviation">
+                                                {{ cell.past.deviation }}
+                                            </span>
+                                            <span
+                                                v-if="cell.past.missing"
+                                                :class="MISSING"
+                                                data-testid="profitability-occupancy-missing">
+                                                <TriangleAlert
+                                                    class="size-3.5 shrink-0"
+                                                    aria-hidden="true" />
+                                                <span>{{ cell.past.missing }}</span>
+                                            </span>
+                                        </div>
+                                        <div
+                                            v-else-if="cell.status.kind === 'no_week'"
                                             class="flex flex-col items-end gap-1"
                                             data-testid="profitability-occupancy-no-working-week">
                                             <span class="text-sm text-text-secondary">

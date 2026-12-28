@@ -16,10 +16,14 @@ use App\Profitability\Absence\AbsenceResolver;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Allocation\AllocationTotalsQuery;
+use App\Profitability\Closing\ClosingCalendar;
+use App\Profitability\Closing\ClosingSettings;
+use App\Profitability\Closing\MissingHours;
 use App\Profitability\Http\Controllers\OccupancyViewController;
 use App\Profitability\Models\AbsenceProject;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\ClientAccountManager;
+use App\Profitability\Models\ClosingSetting;
 use App\Profitability\Models\HolidayCalendar;
 use App\Profitability\Models\MemberHolidayCalendar;
 use App\Profitability\Models\MemberWorkWeek;
@@ -62,6 +66,10 @@ use Tests\TestCaseWithDatabase;
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(ConsumptionQuery::class)]
+#[UsesClass(ClosingSettings::class)]
+#[UsesClass(ClosingCalendar::class)]
+#[UsesClass(ClosingSetting::class)]
+#[UsesClass(MissingHours::class)]
 #[UsesClass(ProfitabilityServiceProvider::class)]
 class OccupancyViewTest extends TestCaseWithDatabase
 {
@@ -157,6 +165,15 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $link->save();
 
         return $calendar;
+    }
+
+    /**
+     * Turns the locks on from $firstMonth, with the default 7 and 23 days.
+     */
+    private function closeFrom(Organization $organization, string $firstMonth): void
+    {
+        $setting = new ClosingSetting(['first_locked_month' => $firstMonth]);
+        $setting->forceFill(['organization_id' => $organization->getKey()])->save();
     }
 
     private function entry(Member $member, ?Project $project, string $startUtc, int $seconds): TimeEntry
@@ -298,6 +315,7 @@ class OccupancyViewTest extends TestCaseWithDatabase
             'available_seconds' => 176 * self::HOUR,
             'assigned_seconds' => 80 * self::HOUR,
             'logged_seconds' => 10 * self::HOUR,
+            'missing_seconds' => null,
         ], $march);
         $may = $this->monthOf($response, $data->member->getKey(), '2027-05-01');
         $this->assertSame(0, $may['assigned_seconds']);
@@ -554,6 +572,68 @@ class OccupancyViewTest extends TestCaseWithDatabase
         ]);
     }
 
+    public function test_ended_locked_months_carry_missing_hours_and_every_month_its_state(): void
+    {
+        // Arrange: locks from February 2027 (20 weekdays, 160 h). The owner is 8 h short, a colleague is
+        // 10 h over, one person has no working week and a former member has time
+        $data = $this->createUserWithRole(Role::Owner);
+        $colleague = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $noWeek = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $former = Member::factory()->forOrganization($data->organization)->role(Role::Placeholder)->create();
+        foreach ([$data->member, $colleague, $former] as $member) {
+            $this->workWeek($member, '2027-01-01', 40);
+        }
+        $this->closeFrom($data->organization, '2027-02-01');
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->entry($data->member, $project, '2027-02-01 08:00:00', 152 * self::HOUR);
+        $this->entry($colleague, $project, '2027-02-01 08:00:00', 170 * self::HOUR);
+        $this->entry($noWeek, $project, '2027-02-01 08:00:00', 10 * self::HOUR);
+        $this->entry($former, $project, '2027-02-01 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act: January (before the first locked month), February (in review) and March (running)
+        $response = $this->getOccupancy($data->organization, '2027-01');
+
+        // Assert: missing is available minus logged, never below zero, null where there is none to show
+        $response->assertOk();
+        $ownerId = $data->member->getKey();
+        $this->assertSame(8 * self::HOUR, $this->monthOf($response, $ownerId, '2027-02-01')['missing_seconds']);
+        $this->assertSame(0, $this->monthOf($response, $colleague->getKey(), '2027-02-01')['missing_seconds']);
+        $this->assertNull($this->monthOf($response, $noWeek->getKey(), '2027-02-01')['missing_seconds']);
+        $this->assertNull($this->monthOf($response, $former->getKey(), '2027-02-01')['missing_seconds']);
+        $this->assertNull($this->monthOf($response, $ownerId, '2027-01-01')['missing_seconds']);
+        $this->assertNull($this->monthOf($response, $ownerId, '2027-03-01')['missing_seconds']);
+        $response->assertJsonPath('meta.month_states', [
+            '2027-01-01' => null,
+            '2027-02-01' => 'review',
+            '2027-03-01' => 'open',
+        ]);
+        $this->assertSame(['2027-01-01', '2027-02-01', '2027-03-01'], $response->json('meta.team.*.month'));
+        $this->assertNull($response->json('meta.team.0.missing_seconds'));
+        $this->assertSame(8 * self::HOUR, $response->json('meta.team.1.missing_seconds'));
+        $this->assertNull($response->json('meta.team.2.missing_seconds'));
+        // Logged covers everybody listed, the former member included
+        $this->assertSame(340 * self::HOUR, $response->json('meta.team.1.total_logged_seconds'));
+    }
+
+    public function test_without_closing_settings_no_month_has_a_state_or_missing_hours(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, '2027-02');
+
+        // Assert
+        $response->assertOk();
+        $this->assertNull($this->monthOf($response, $data->member->getKey(), '2027-02-01')['missing_seconds']);
+        $this->assertSame([null, null, null], array_values((array) $response->json('meta.month_states')));
+        $this->assertNull($response->json('meta.team.0.missing_seconds'));
+        $this->assertNull($response->json('meta.team.2.total_logged_seconds'));
+    }
+
     public function test_from_parameter_falls_back_to_the_current_month(): void
     {
         // Arrange
@@ -711,18 +791,20 @@ class OccupancyViewTest extends TestCaseWithDatabase
                 $this->entry($member, $project, '2027-03-02 08:00:00', self::HOUR);
             }
         };
+        // February is an ended, locked month of the window, so missing hours are computed too
+        $this->closeFrom($data->organization, '2027-02-01');
         $addPeople(2);
         $this->actAs($data->user);
         // Warm-up, so both measured requests start from the same state
-        $this->getOccupancy($data->organization)->assertOk();
+        $this->getOccupancy($data->organization, '2027-02', 6)->assertOk();
 
         // Act: three people, then twelve
         $this->enableQueryLog();
-        $this->getOccupancy($data->organization)->assertOk();
+        $this->getOccupancy($data->organization, '2027-02', 6)->assertOk();
         $withThree = count($this->getQueryLog());
         $addPeople(9);
         $this->enableQueryLog();
-        $response = $this->getOccupancy($data->organization);
+        $response = $this->getOccupancy($data->organization, '2027-02', 6);
         $withTwelve = count($this->getQueryLog());
 
         // Assert

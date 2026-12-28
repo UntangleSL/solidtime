@@ -19,7 +19,8 @@ use Illuminate\Validation\Rule;
 /**
  * The Occupancy view of the Profitability page (PEOP-05, D-09): per person and month, `?months=` months
  * (1, 3, 6 or 12; default 3, owner request 2026-12-03) from `?from=YYYY-MM`, the available, assigned
- * and logged hours, plus the KPIs of the first month.
+ * and logged hours, plus the KPIs of the first month. Also the missing hours of ended months, each month's
+ * closing state and the team figures (WORK-04, WORK-07).
  *
  * Owner, Admin and every project manager (the AccessScope occupancy gate); account managers who manage
  * no project, core Managers, employees, placeholders and outsiders get the same plain 404 as an unknown
@@ -78,6 +79,8 @@ class OccupancyViewController extends Controller
                 'current_month' => $currentMonth->format('Y-m-d'),
                 'today' => $today->format('Y-m-d'),
                 'kpi' => $result['kpi'],
+                'month_states' => $result['month_states'],
+                'team' => $result['team'],
             ],
         ]);
     }

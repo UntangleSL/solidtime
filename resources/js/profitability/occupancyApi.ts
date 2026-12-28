@@ -2,7 +2,10 @@ import axios from 'axios';
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import { getCurrentOrganizationId } from '@/utils/useUser';
+import type { MonthState } from './closingApi';
+import { deviationOf, type Deviation } from './closingMath';
 import { useProfitabilityProps } from './labels';
+import { isPastMonth } from './monthWindow';
 
 // Client of the Occupancy tab (09-10, GET {organization_url}/views/occupancy?from=YYYY-MM&months=N):
 // N months (1, 3, 6 or 12, default 3, owner request 2026-12-03) per person with available, assigned
@@ -19,6 +22,25 @@ export interface OccupancyMonth {
     assigned_seconds: number;
     /** Null after the server's current month (future months have no logged line). */
     logged_seconds: number | null;
+    /** Hours nobody reported: only in ended months the locks apply to, never for a former member. */
+    missing_seconds: number | null;
+}
+
+/** The closing state of a month, whatever any person closed (so never `closed`). */
+export type OccupancyMonthState = Exclude<MonthState, 'closed'>;
+
+/** The Team row figures of one month (UI-D39). */
+export interface OccupancyTeam {
+    /** `YYYY-MM-01`. */
+    month: string;
+    /** Current members with available hours; assigned, free and missing cover the same people. */
+    available_seconds: number;
+    assigned_seconds: number;
+    free_seconds: number;
+    missing_seconds: number | null;
+    /** Everybody in the table, former members included. */
+    total_assigned_seconds: number;
+    total_logged_seconds: number | null;
 }
 
 /** The window lengths the viewer can pick, in months (the server whitelists the same values). */
@@ -84,6 +106,9 @@ export interface OccupancyMeta {
     current_month: string | null;
     today: string | null;
     kpi: OccupancyKpi | null;
+    /** By `YYYY-MM-01`; null when no lock applies to the month. */
+    month_states: Record<string, OccupancyMonthState | null>;
+    team: OccupancyTeam[];
 }
 
 export interface Occupancy {
@@ -120,6 +145,30 @@ function parseMonth(value: unknown): OccupancyMonth | null {
         available_seconds: nullableNumber(value.available_seconds),
         assigned_seconds: seconds(value.assigned_seconds),
         logged_seconds: nullableNumber(value.logged_seconds),
+        missing_seconds: nullableNumber(value.missing_seconds),
+    };
+}
+
+function parseMonthStates(value: unknown): Record<string, OccupancyMonthState | null> {
+    if (!isRecord(value)) return {};
+    return Object.fromEntries(
+        Object.entries(value).map(([month, state]) => [
+            month,
+            state === 'open' || state === 'review' || state === 'final' ? state : null,
+        ])
+    );
+}
+
+function parseTeam(value: unknown): OccupancyTeam | null {
+    if (!isRecord(value) || !isString(value.month) || !MONTH.test(value.month)) return null;
+    return {
+        month: value.month,
+        available_seconds: seconds(value.available_seconds),
+        assigned_seconds: seconds(value.assigned_seconds),
+        free_seconds: seconds(value.free_seconds),
+        missing_seconds: nullableNumber(value.missing_seconds),
+        total_assigned_seconds: seconds(value.total_assigned_seconds),
+        total_logged_seconds: nullableNumber(value.total_logged_seconds),
     };
 }
 
@@ -165,6 +214,10 @@ export function parseOccupancy(value: unknown): Occupancy | null {
             current_month: isString(meta.current_month) ? meta.current_month : null,
             today: isString(meta.today) ? meta.today : null,
             kpi: parseKpi(meta.kpi),
+            month_states: parseMonthStates(meta.month_states),
+            team: Array.isArray(meta.team)
+                ? meta.team.map(parseTeam).filter((team): team is OccupancyTeam => team !== null)
+                : [],
         },
     };
 }
@@ -243,10 +296,25 @@ export function cellStatus(available: number | null, assigned: number): CellStat
     return { kind: 'free', seconds: available - assignedSeconds };
 }
 
-/** How many of the row's months are over capacity (the row flag's `:n`). */
-export function overMonthCount(row: OccupancyRow): number {
+/** Whether `month` has passed; without the server's current month nothing has. */
+function hasPassed(month: string, currentMonth: string | null): boolean {
+    return currentMonth !== null && isPastMonth(month, currentMonth);
+}
+
+/** How a past month went against its plan: logged against assigned. */
+export function pastDeviation(cell: OccupancyMonth): Deviation {
+    return deviationOf(cell.assigned_seconds, cell.logged_seconds ?? 0);
+}
+
+/**
+ * How many of the row's months are over capacity (the row flag's `:n`). Past months no longer count:
+ * nothing can be reassigned there.
+ */
+export function overMonthCount(row: OccupancyRow, currentMonth: string | null = null): number {
     return row.months.filter(
-        (month) => cellStatus(month.available_seconds, month.assigned_seconds).kind === 'over'
+        (month) =>
+            !hasPassed(month.month, currentMonth) &&
+            cellStatus(month.available_seconds, month.assigned_seconds).kind === 'over'
     ).length;
 }
 
@@ -259,7 +327,18 @@ export function freeForSort(cell: OccupancyMonth | null | undefined): number | n
     return cell.available_seconds - cell.assigned_seconds;
 }
 
-/** The table order: name ascending (default) or free hours of one visible month, most free first. */
+/**
+ * The deviation sort key of one past cell: positive above plan, negative below, 0 when the cell reads
+ * "As planned", null without the month.
+ */
+function deviationForSort(cell: OccupancyMonth | undefined): number | null {
+    if (!cell) return null;
+    const { kind, seconds: distance } = pastDeviation(cell);
+    if (kind === 'match') return 0;
+    return kind === 'over' ? distance : -distance;
+}
+
+/** The table order: name ascending (default) or one visible month, the largest figure first. */
 export type OccupancySort = { by: 'name' } | { by: 'month'; month: string };
 
 function byName(a: OccupancyRow, b: OccupancyRow): number {
@@ -270,22 +349,28 @@ function byName(a: OccupancyRow, b: OccupancyRow): number {
 }
 
 /**
- * A sorted copy of the rows. By month: free hours descending (an over-allocated person has negative
- * free hours, so sorts after everybody with free hours), people without a working week that month
- * last, ties by name. Never mutates the input.
+ * A sorted copy of the rows. By a current or coming month: free hours descending (an over-allocated
+ * person has negative free hours, so sorts after everybody with free hours), people without a working
+ * week that month last. By a past month (before `currentMonth`): deviation from the plan, highest above
+ * plan first. Ties by name. Never mutates the input.
  */
-export function sortRows(rows: readonly OccupancyRow[], sort: OccupancySort): OccupancyRow[] {
+export function sortRows(
+    rows: readonly OccupancyRow[],
+    sort: OccupancySort,
+    currentMonth: string | null = null
+): OccupancyRow[] {
     const sorted = [...rows];
     if (sort.by === 'name') return sorted.sort(byName);
     const key = sort.month.slice(0, 7);
-    const free = (row: OccupancyRow) =>
-        freeForSort(row.months.find((cell) => cell.month.slice(0, 7) === key));
+    const figure = hasPassed(sort.month, currentMonth) ? deviationForSort : freeForSort;
+    const of = (row: OccupancyRow) =>
+        figure(row.months.find((cell) => cell.month.slice(0, 7) === key));
     return sorted.sort((a, b) => {
-        const freeA = free(a);
-        const freeB = free(b);
-        if (freeA === null && freeB !== null) return 1;
-        if (freeB === null && freeA !== null) return -1;
-        if (freeA !== null && freeB !== null && freeA !== freeB) return freeB - freeA;
+        const figureA = of(a);
+        const figureB = of(b);
+        if (figureA === null && figureB !== null) return 1;
+        if (figureB === null && figureA !== null) return -1;
+        if (figureA !== null && figureB !== null && figureA !== figureB) return figureB - figureA;
         return byName(a, b);
     });
 }
