@@ -1,12 +1,12 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 09
-current_phase_name: People Assignment & Occupancy
-status: ready_to_discuss
-stopped_at: Phase 9 complete and deployed (sha-68adc1d); verification human_needed, owner UAT pending
+current_phase: 09.1
+current_phase_name: Way of Working (Plan vs Actual)
+status: executing
+stopped_at: Phase 9.1 built 9/9 and code-reviewed; feature and Playwright tests never run (GitHub Actions disabled for the repository); not deployed
 last_updated: "2026-12-01T15:45:49.924Z"
-last_activity: 2026-11-27
-last_activity_desc: Phase 8 complete; owner UAT checklist pending
+last_activity: 2026-12-28
+last_activity_desc: Phase 9.1 plans 01-09 built, review findings fixed, CI pending
 state_head: af74b7b5da3175453d3a1f4b91ea296fe8024994
 progress:
   total_phases: 11
@@ -25,14 +25,14 @@ Total Phases: 5
 See: .planning/PROJECT.md (updated 2026-10-19)
 
 **Core value:** A user opens the solidtime calendar and their Outlook meetings are already there, so logging meeting time to the right project takes one click instead of re-typing it from Outlook.
-**Current focus:** Phase 9 — people assignment (Phase 7 and 8 owner UAT pending)
+**Current focus:** Phase 9.1 — run the pending feature and browser tests, then verify and deploy (Phase 7, 8 and 9 owner UAT pending)
 
 ## Current Position
 
-Phase: 09 — People Assignment & Occupancy (not started)
-Plan: Not planned
-Status: Ready to discuss
-Last activity: 2026-11-27 — Phase 8 complete (20/20 plans, verification human_needed: owner UAT in 08-VERIFICATION.md); release sha-d81587b live
+Phase: 09.1 — Way of Working (Plan vs Actual)
+Plan: 9 of 9 built
+Status: CI pending, not verified, not deployed
+Last activity: 2026-12-28 — Phase 9.1 built; review findings fixed (09.1-REVIEW.md); waiting for a way to run the PostgreSQL and Playwright tests
 
 Progress: [██████████] 100%
 
