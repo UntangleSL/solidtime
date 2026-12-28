@@ -567,6 +567,33 @@ class MoveHoursTest extends TestCaseWithDatabase
         ]);
     }
 
+    public function test_stopping_a_timer_with_another_project_is_not_a_move(): void
+    {
+        // Arrange: a timer of January, still running on X during the review
+        $data = $this->fixture();
+        $timer = $this->workEntry($data->member, $data->x, '2027-01-29 08:00:00', self::HOUR, ['end' => null]);
+
+        // Act + Assert: the stop is no move
+        $this->edit($data->organization, $data->user, $timer, [
+            'end' => '2027-01-29T16:00:00Z',
+            'project_id' => $data->y->getKey(),
+        ])->assertOk();
+        $this->assertSame($data->y->getKey(), $this->fresh($timer)->project_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+
+        // Act + Assert: from then on they are finished hours, also when their end changes too
+        $this->edit($data->organization, $data->owner, $timer, [
+            'end' => '2027-01-29T15:00:00Z',
+            'project_id' => $data->x->getKey(),
+        ])->assertOk();
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 1);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'from_project_id' => $data->y->getKey(),
+            'to_project_id' => $data->x->getKey(),
+            'seconds' => 7 * self::HOUR,
+        ]);
+    }
+
     /**
      * The person moves one entry in review, leaves (core makes the member a placeholder) and that member is
      * merged: by an Owner into a colleague, or by core when the person joins again with the same email.

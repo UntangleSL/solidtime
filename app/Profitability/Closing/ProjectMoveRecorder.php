@@ -18,9 +18,10 @@ use Illuminate\Support\Facades\DB;
  * so "Move hours", the normal editor and the bulk update are all covered, whoever makes the change, Owner
  * and Admin included.
  *
- * Only finished work time is recorded, and only when the month of its start has a lock and is not Open for
- * the entry's member. Who moved it is the signed-in user, null without one. It only writes a row and never
- * refuses anything: the lock is ClosedMonthGuard's job.
+ * Only work time that was already finished is recorded, so not a timer stopped with another project, and
+ * only when the month of its start has a lock and is not Open for the entry's member. Who moved it is the
+ * signed-in user, null without one. It only writes a row and never refuses anything: the lock is
+ * ClosedMonthGuard's job.
  */
 class ProjectMoveRecorder
 {
@@ -34,8 +35,14 @@ class ProjectMoveRecorder
             return;
         }
 
-        $previous = $entry->getPrevious()['project_id'] ?? null;
-        $this->record($entry, is_string($previous) ? $previous : null);
+        $previous = $entry->getPrevious();
+        // A timer stopped with another project: these hours were never on the old one
+        if ($entry->wasChanged('end') && ($previous['end'] ?? null) === null) {
+            return;
+        }
+
+        $fromProjectId = $previous['project_id'] ?? null;
+        $this->record($entry, is_string($fromProjectId) ? $fromProjectId : null);
     }
 
     /**
