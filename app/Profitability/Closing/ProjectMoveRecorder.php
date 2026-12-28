@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Profitability\Closing;
 
 use App\Enums\TimeEntryType;
+use App\Models\Member;
 use App\Models\TimeEntry;
 use App\Models\User;
 use App\Profitability\Models\TimeEntryProjectMove;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Writes the record of hours that changed project after the person's month closed (P-03), so the managers
@@ -62,5 +64,26 @@ class ProjectMoveRecorder
             'moved_by_user_id' => $user instanceof User ? $user->getKey() : null,
         ]);
         $move->forceFill(['organization_id' => $entry->organization_id])->save();
+    }
+
+    /**
+     * Hands the records of a member about to be deleted to whoever has their entries now. Core merges a
+     * member into another by reassigning the entries in bulk and then deleting the member, and the delete
+     * cascades to the records, so this is the last moment to keep them.
+     *
+     * Any other deletion removes the entries first, so its records stay and go with the member. So does the
+     * record of an entry that no longer exists: nothing says whose it would be.
+     */
+    public function memberDeleting(Member $member): void
+    {
+        DB::update(
+            'update time_entry_project_moves as moves set member_id = entries.member_id'
+            .' from time_entries as entries'
+            .' where entries.id = moves.time_entry_id'
+            .' and entries.organization_id = moves.organization_id'
+            .' and moves.member_id = ?'
+            .' and entries.member_id <> moves.member_id',
+            [$member->getKey()],
+        );
     }
 }

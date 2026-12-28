@@ -39,6 +39,8 @@ use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\AvailabilityService;
 use App\Profitability\Reporting\LoggedHoursQuery;
 use App\Profitability\TimeEntries\EnforceBillableOnBillableProject;
+use App\Service\DeletionService;
+use App\Service\MemberService;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
@@ -563,6 +565,98 @@ class MoveHoursTest extends TestCaseWithDatabase
             'to_project_id' => $data->x->getKey(),
             'moved_by_user_id' => $data->owner->getKey(),
         ]);
+    }
+
+    /**
+     * The person moves one entry in review, leaves (core makes the member a placeholder) and that member is
+     * merged: by an Owner into a colleague, or by core when the person joins again with the same email.
+     *
+     * @return array<string, array{0: bool}>
+     */
+    public static function waysToMerge(): array
+    {
+        return [
+            'by an Owner' => [false],
+            'when the person joins again' => [true],
+        ];
+    }
+
+    #[DataProvider('waysToMerge')]
+    public function test_the_record_of_a_move_follows_the_entry_when_the_member_is_merged(bool $joinsAgain): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $colleague = $this->memberOf($data->organization, Role::Employee);
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+        $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()])->assertNoContent();
+        Passport::actingAs($data->owner);
+        $this->postJson(route('api.v1.members.make-placeholder', [$data->organization->getKey(), $data->member->getKey()]))->assertNoContent();
+
+        // Act
+        if ($joinsAgain) {
+            $target = app(MemberService::class)->addMember(User::query()->findOrFail($data->user->getKey()), $data->organization, Role::Employee);
+        } else {
+            $target = $colleague->member;
+            $this->postJson(route('api.v1.members.merge-into', [$data->organization->getKey(), $data->member->getKey()]), [
+                'member_id' => $target->getKey(),
+            ])->assertNoContent();
+        }
+
+        // Assert
+        $this->assertDatabaseMissing(Member::class, ['id' => $data->member->getKey()]);
+        $this->assertSame($target->getKey(), $this->fresh($entry)->member_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 1);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'organization_id' => $data->organization->getKey(),
+            'member_id' => $target->getKey(),
+            'month' => '2027-01-01',
+            'time_entry_id' => $entry->getKey(),
+            'from_project_id' => $data->x->getKey(),
+            'to_project_id' => $data->y->getKey(),
+            'seconds' => 8 * self::HOUR,
+        ]);
+    }
+
+    /**
+     * @return array<string, array{0: bool, 1: int}> the organization or only the member, records that stay
+     */
+    public static function deletions(): array
+    {
+        return [
+            'the member with their time' => [false, 1],
+            'the organization' => [true, 0],
+        ];
+    }
+
+    #[DataProvider('deletions')]
+    public function test_a_deletion_takes_the_records_of_the_person_and_no_others(bool $organization, int $left): void
+    {
+        // Arrange: the person and a colleague each moved one entry
+        $data = $this->fixture();
+        $colleague = $this->memberOf($data->organization, Role::Employee);
+        foreach ([$data, $colleague] as $person) {
+            $entry = $this->workEntry($person->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+            $this->edit($data->organization, $person->user, $entry, ['project_id' => $data->y->getKey()])->assertOk();
+        }
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 2);
+
+        // Act
+        if ($organization) {
+            app(DeletionService::class)->deleteOrganization($data->organization);
+        } else {
+            Passport::actingAs($data->owner);
+            $this->deleteJson(route('api.v1.members.destroy', [
+                'organization' => $data->organization->getKey(),
+                'member' => $data->member->getKey(),
+                'delete_related' => 'true',
+            ]))->assertNoContent();
+        }
+
+        // Assert
+        $this->assertDatabaseMissing(Member::class, ['id' => $data->member->getKey()]);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, $left);
+        $this->assertSame($left, TimeEntryProjectMove::query()->where('member_id', '=', $colleague->member->getKey())->count());
     }
 
     public function test_a_project_change_in_an_open_month_is_not_recorded(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Profitability;
 
+use App\Models\Member;
 use App\Models\Project;
 use App\Models\TimeEntry;
 use App\Profitability\Access\ProfitabilityAccess;
@@ -81,6 +82,10 @@ class ProfitabilityServiceProvider extends ServiceProvider
         // "Move hours", the normal editor and the bulk update alike.
         TimeEntry::updated(static function (TimeEntry $entry): void {
             app(ProjectMoveRecorder::class)->updated($entry);
+        });
+        // Merging a member deletes it after its entries were reassigned: the records follow the entries.
+        Member::deleting(static function (Member $member): void {
+            app(ProjectMoveRecorder::class)->memberDeleting($member);
         });
 
         // D-18: archiving a project pauses its contract's renewal, un-archiving resumes it from the current
