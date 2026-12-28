@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\TimeEntry;
 use App\Profitability\Access\ProfitabilityAccess;
 use App\Profitability\Closing\ClosedMonthGuard;
+use App\Profitability\Closing\ProjectMoveRecorder;
 use App\Profitability\Console\RenewPeriodsCommand;
 use App\Profitability\Console\ReportNonBillableCommand;
 use App\Profitability\Http\Middleware\AtomicBulkTimeEntries;
@@ -71,6 +72,12 @@ class ProfitabilityServiceProvider extends ServiceProvider
         });
         TimeEntry::deleting(static function (TimeEntry $entry): void {
             app(ClosedMonthGuard::class)->deleting($entry);
+        });
+
+        // Phase 9.1 P-03: a project change of finished time in a month that is not open is recorded, from
+        // "Move hours", the normal editor and the bulk update alike.
+        TimeEntry::updated(static function (TimeEntry $entry): void {
+            app(ProjectMoveRecorder::class)->updated($entry);
         });
 
         // D-18: archiving a project pauses its contract's renewal, un-archiving resumes it from the current

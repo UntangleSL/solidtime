@@ -18,6 +18,7 @@ use App\Profitability\Http\Controllers\AbsenceOverridesController;
 use App\Profitability\Http\Controllers\DaysOffController;
 use App\Profitability\Http\Controllers\HolidayCalendarsController;
 use App\Profitability\Http\Controllers\MonthClosingController;
+use App\Profitability\Http\Controllers\MoveHoursController;
 use App\Profitability\Http\Controllers\MyAssignmentsController;
 use App\Profitability\Http\Controllers\OccupancyViewController;
 use App\Profitability\Http\Controllers\PersonAllocationsController;
@@ -68,6 +69,7 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(MyAssignmentsController::class)]
 #[CoversClass(PersonAllocationsController::class)]
 #[CoversClass(MonthClosingController::class)]
+#[CoversClass(MoveHoursController::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -141,8 +143,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     private const string PROJECT_B = 'Quokka Rebrand';
 
     /**
-     * Every route of the eight planning controllers (27 routes; the per-person allocations of the
-     * Occupancy panel joined on 2026-12-03, the caller's own months with Phase 9.1): method, route parameters (route parameter => fixture
+     * Every route of the nine planning controllers (29 routes; the per-person allocations of the
+     * Occupancy panel joined on 2026-12-03, the caller's own months and "Move hours" with Phase 9.1): method, route parameters (route parameter => fixture
      * key; `{memberId}`, never `{member}`), body (a key of validBody() or null) and the expected status
      * per scope ('ok' is the route's `success` status). A new Phase 9 route must get a row here
      * (test_every_planning_route_is_in_the_matrix). Never weaken an expectation to make it pass: a
@@ -339,6 +341,21 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'success' => 204,
             'expect' => self::EVERY_MEMBER,
         ],
+        'profitability.me.months.entries' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization', 'month' => 'month'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::EVERY_MEMBER,
+        ],
+        'profitability.me.months.move' => [
+            'method' => 'POST',
+            'params' => ['organization' => 'organization', 'month' => 'month'],
+            'body' => 'move',
+            'success' => 204,
+            // The body names the employee's own entry: for every other member it is a changed list (IDOR)
+            'expect' => ['owner' => 422, 'admin' => 422, 'account_manager' => 422, 'project_manager' => 422, 'employee' => 'ok', 'manager' => 422, 'foreign_owner' => 404],
+        ],
     ];
 
     /** Money must be absent, not null: no key at any depth may match this (keys only, never values). */
@@ -361,7 +378,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
      * One organization with client A (billable project PA under a monthly contract) and client B (project
      * PB), closing settings from January 2027, a holiday calendar with one holiday followed by the employee, a day off and an extra day off
      * with a note of the employee, a 40 h working week of the employee, allocations of the employee on PA
-     * and PB this month, and the seven callers.
+     * and PB this month, one public project to move hours to, and the seven callers.
      *
      * @return object{users: array<string, User>, ids: array<string, string>}
      */
@@ -427,9 +444,10 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         ])->save();
         $this->allocate($projectA, $employee->member, '2027-03-01', 20);
         $this->allocate($projectB, $employee->member, '2027-03-01', 10);
-        TimeEntry::factory()->forMember($employee->member)->forProject($projectA)
+        $entry = TimeEntry::factory()->forMember($employee->member)->forProject($projectA)
             ->startWithDuration(Carbon::parse('2027-03-08 08:00:00', 'UTC'), 2 * self::HOUR)
             ->create(['description' => '']);
+        $moveTarget = Project::factory()->forOrganization($organization)->isPublic()->create(['name' => 'Internal']);
 
         return (object) [
             'users' => [
@@ -453,6 +471,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
                 'employee_member' => (string) $employee->member->getKey(),
                 // The current month: open, so every member can close and reopen their own
                 'month' => '2027-03',
+                'move_entry' => (string) $entry->getKey(),
+                'move_target' => (string) $moveTarget->getKey(),
             ],
         ];
     }
@@ -558,6 +578,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'person_allocation' => ['cells' => [
                 ['project_id' => $ids['project_a'], 'month' => '2027-04-01', 'planned_seconds' => 20 * self::HOUR],
             ]],
+            // The employee's entry of 8 March to the public project
+            'move' => ['entry_ids' => [$ids['move_entry']], 'project_id' => $ids['move_target']],
             default => $this->fail('No body for '.$key),
         };
     }
@@ -671,7 +693,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         // Assert: a new route of a Phase 9 controller breaks this equality until it gets a MATRIX row; a
         // route of any other profitability controller breaks AuthorizationMatrixTest's canary instead
         $this->assertSame($expected, $names, 'A new Phase 9 route needs a MATRIX row with its status for every scope');
-        $this->assertCount(27, $names);
+        $this->assertCount(29, $names);
         foreach (AuthorizationMatrixTest::PLANNING_CONTROLLERS as $controller) {
             $this->assertArrayHasKey($controller, $served, $controller.' serves no route');
         }

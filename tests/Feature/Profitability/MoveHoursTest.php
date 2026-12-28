@@ -1,0 +1,570 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Profitability;
+
+use App\Enums\Role;
+use App\Enums\TimeEntryType;
+use App\Models\Member;
+use App\Models\Organization;
+use App\Models\Project;
+use App\Models\Task;
+use App\Models\TimeEntry;
+use App\Models\User;
+use App\Profitability\Closing\ClosedMonthGuard;
+use App\Profitability\Closing\ClosingCalendar;
+use App\Profitability\Closing\ClosingCopy;
+use App\Profitability\Closing\ClosingSettings;
+use App\Profitability\Closing\MonthState;
+use App\Profitability\Closing\MoveHoursService;
+use App\Profitability\Closing\ProjectMoveRecorder;
+use App\Profitability\Exceptions\ClosedMonthException;
+use App\Profitability\Http\Controllers\MoveHoursController;
+use App\Profitability\Http\Requests\MoveHoursRequest;
+use App\Profitability\Models\AbsenceProject;
+use App\Profitability\Models\ClosingLength;
+use App\Profitability\Models\ClosingSetting;
+use App\Profitability\Models\MemberMonthClosure;
+use App\Profitability\Models\MemberWorkWeek;
+use App\Profitability\Models\TimeEntryProjectMove;
+use App\Profitability\ProfitabilityServiceProvider;
+use App\Profitability\Reporting\AvailabilityService;
+use App\Profitability\Reporting\LoggedHoursQuery;
+use App\Profitability\TimeEntries\EnforceBillableOnBillableProject;
+use Illuminate\Support\Carbon;
+use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Passport;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\UsesClass;
+use Tests\Feature\Profitability\Support\InteractsWithClosing;
+use Tests\TestCaseWithDatabase;
+
+/**
+ * "Move hours" (P-03, P-04, O-02, O-04): a person moves their own closed time, whole entries or part of
+ * one, to another project; their total never changes and every change of project is recorded. Entries are
+ * always created before anybody signs in, because the lock ignores writes without a user.
+ *
+ * January 2027 is in review from 8 February to 2 March.
+ */
+#[CoversClass(MoveHoursController::class)]
+#[CoversClass(MoveHoursService::class)]
+#[CoversClass(MoveHoursRequest::class)]
+#[CoversClass(ProjectMoveRecorder::class)]
+#[UsesClass(ClosedMonthGuard::class)]
+#[UsesClass(ClosingCalendar::class)]
+#[UsesClass(ClosingSettings::class)]
+#[UsesClass(ClosingCopy::class)]
+#[UsesClass(MonthState::class)]
+#[UsesClass(ClosedMonthException::class)]
+#[UsesClass(AvailabilityService::class)]
+#[UsesClass(LoggedHoursQuery::class)]
+#[UsesClass(EnforceBillableOnBillableProject::class)]
+#[UsesClass(AbsenceProject::class)]
+#[UsesClass(ClosingSetting::class)]
+#[UsesClass(ClosingLength::class)]
+#[UsesClass(MemberMonthClosure::class)]
+#[UsesClass(MemberWorkWeek::class)]
+#[UsesClass(TimeEntryProjectMove::class)]
+#[UsesClass(ProfitabilityServiceProvider::class)]
+class MoveHoursTest extends TestCaseWithDatabase
+{
+    use InteractsWithClosing;
+
+    private const int HOUR = 3600;
+
+    /** 10 February 2027: January is in its project review. */
+    private const string IN_REVIEW = '2027-02-10 10:00:00';
+
+    private const string CHANGED_MESSAGE = 'These entries changed meanwhile. Check the list and try again.';
+
+    private const string REVIEW_ENDED_MESSAGE = 'The review of Jan 2027 ended on 2 Mar 2027. Ask an Owner or Admin to change it.';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(self::IN_REVIEW);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    /**
+     * A caller of that role in an organization with locks from January 2027 and two public projects.
+     *
+     * @return object{user: User, organization: Organization, member: Member, owner: User, ownerMember: Member, x: Project, y: Project}
+     */
+    private function fixture(Role $role = Role::Employee): object
+    {
+        $data = $this->createUserWithRole($role);
+        $this->closingSettings($data->organization);
+
+        return (object) [
+            'user' => $data->user,
+            'organization' => $data->organization,
+            'member' => $data->member,
+            'owner' => $data->owner,
+            'ownerMember' => $data->ownerMember,
+            'x' => $this->publicProject($data->organization, 'Project X'),
+            'y' => $this->publicProject($data->organization, 'Project Y'),
+        ];
+    }
+
+    private function publicProject(Organization $organization, string $name): Project
+    {
+        return Project::factory()->forOrganization($organization)->isPublic()->create(['name' => $name]);
+    }
+
+    /**
+     * The web session of the /me routes. createUserWithRole associates the current organization of a
+     * non-owner without saving it.
+     */
+    private function actAs(User $user): void
+    {
+        $user->save();
+        $this->actingAs($user, 'web');
+    }
+
+    private function listEntries(Organization $organization, string $month = '2027-01'): TestResponse
+    {
+        return $this->getJson(route('profitability.me.months.entries', [
+            'organization' => $organization->getKey(),
+            'month' => $month,
+        ], false));
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function move(Organization $organization, array $body, string $month = '2027-01'): TestResponse
+    {
+        return $this->postJson(route('profitability.me.months.move', [
+            'organization' => $organization->getKey(),
+            'month' => $month,
+        ], false), $body);
+    }
+
+    /**
+     * The normal editor: the core update route, signed in as that user.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    private function edit(Organization $organization, User $user, TimeEntry $entry, array $changes): TestResponse
+    {
+        $user->save();
+        Passport::actingAs($user);
+
+        return $this->putJson(route('api.v1.time-entries.update', [$organization->getKey(), $entry->getKey()]), $changes);
+    }
+
+    private function fresh(TimeEntry $entry): TimeEntry
+    {
+        return TimeEntry::query()->findOrFail($entry->getKey());
+    }
+
+    private function secondsOn(Member $member, ?Project $project): int
+    {
+        return (int) TimeEntry::query()
+            ->where('member_id', '=', $member->getKey())
+            ->where('project_id', '=', $project?->getKey())
+            ->whereNotNull('end')
+            ->get()
+            ->sum(static fn (TimeEntry $entry): int => (int) $entry->getDuration()?->totalSeconds);
+    }
+
+    public function test_the_entries_of_a_month_come_with_the_projects_they_can_go_to(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $private = Project::factory()->forOrganization($data->organization)->addMember($data->member)->create(['name' => 'Private of mine']);
+        Project::factory()->forOrganization($data->organization)->create(['name' => 'Private of others']);
+        Project::factory()->forOrganization($data->organization)->isPublic()->archived()->create(['name' => 'Archived']);
+        $absence = $this->absenceProject($data->organization);
+        $absence->is_public = true;
+        $absence->save();
+        $task = Task::factory()->forProject($data->y)->forOrganization($data->organization)->create(['name' => 'Workshop']);
+        Task::factory()->forProject($data->y)->forOrganization($data->organization)->isDone()->create(['name' => 'Done']);
+
+        $later = $this->workEntry($data->member, null, '2027-01-12 08:00:00', 6 * self::HOUR);
+        $first = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR, ['description' => 'Kickoff']);
+        // None of these can be moved: absence, a break, a running timer, another month, another person
+        $this->workEntry($data->member, $absence, '2027-01-13 08:00:00', 8 * self::HOUR);
+        $this->workEntry($data->member, null, '2027-01-14 12:00:00', self::HOUR, ['type' => TimeEntryType::Break]);
+        $this->workEntry($data->member, null, '2027-01-15 08:00:00', self::HOUR, ['end' => null]);
+        $this->workEntry($data->member, $data->x, '2027-02-01 08:00:00', self::HOUR);
+        $this->workEntry($data->ownerMember, $data->x, '2027-01-11 08:00:00', self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->listEntries($data->organization);
+
+        // Assert
+        $response->assertOk()
+            ->assertJsonPath('data.month', '2027-01-01')
+            ->assertJsonPath('data.state', 'review')
+            ->assertJsonPath('data.review_ends_on', '2027-03-02')
+            ->assertJsonPath('data.recorded_seconds', 14 * self::HOUR)
+            ->assertJsonPath('data.available_seconds', 168 * self::HOUR)
+            ->assertJsonPath('data.logged_seconds', 8 * self::HOUR)
+            ->assertJsonPath('meta.today', '2027-02-10');
+        $this->assertSame([
+            [
+                'id' => $first->getKey(),
+                'date' => '2027-01-11',
+                'description' => 'Kickoff',
+                'project' => ['id' => $data->x->getKey(), 'name' => 'Project X', 'color' => $data->x->color],
+                'seconds' => 8 * self::HOUR,
+            ],
+            ['id' => $later->getKey(), 'date' => '2027-01-12', 'description' => '', 'project' => null, 'seconds' => 6 * self::HOUR],
+        ], $response->json('data.entries'));
+        $this->assertSame([
+            ['id' => $private->getKey(), 'name' => 'Private of mine', 'color' => $private->color, 'tasks' => []],
+            ['id' => $data->x->getKey(), 'name' => 'Project X', 'color' => $data->x->color, 'tasks' => []],
+            ['id' => $data->y->getKey(), 'name' => 'Project Y', 'color' => $data->y->color, 'tasks' => [
+                ['id' => $task->getKey(), 'name' => 'Workshop'],
+            ]],
+        ], $response->json('data.targets'));
+    }
+
+    public function test_two_entries_move_to_another_project_and_the_total_stays(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $first = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $second = $this->workEntry($data->member, $data->x, '2027-01-12 08:00:00', 12 * self::HOUR);
+        $this->workEntry($data->member, $data->x, '2027-01-13 08:00:00', 4 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$first->getKey(), $second->getKey()],
+            'project_id' => $data->y->getKey(),
+        ]);
+
+        // Assert
+        $response->assertNoContent();
+        $this->assertSame(4 * self::HOUR, $this->secondsOn($data->member, $data->x));
+        $this->assertSame(20 * self::HOUR, $this->secondsOn($data->member, $data->y));
+        $this->assertSame(4 * self::HOUR, Project::query()->findOrFail($data->x->getKey())->spent_time);
+        $this->assertSame(20 * self::HOUR, Project::query()->findOrFail($data->y->getKey())->spent_time);
+        $this->assertDatabaseCount(TimeEntry::class, 3);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 2);
+        foreach ([[$first, 8], [$second, 12]] as [$entry, $hours]) {
+            $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+                'organization_id' => $data->organization->getKey(),
+                'member_id' => $data->member->getKey(),
+                'month' => '2027-01-01',
+                'time_entry_id' => $entry->getKey(),
+                'from_project_id' => $data->x->getKey(),
+                'to_project_id' => $data->y->getKey(),
+                'seconds' => $hours * self::HOUR,
+                'moved_by_user_id' => $data->user->getKey(),
+            ]);
+        }
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: bool, 2: int}> now, closed by the person, move rows
+     */
+    public static function changeableStates(): array
+    {
+        return [
+            'open' => ['2027-02-03 10:00:00', false, 0],
+            'closed by the person' => ['2027-02-03 10:00:00', true, 1],
+            'review' => [self::IN_REVIEW, false, 1],
+        ];
+    }
+
+    #[DataProvider('changeableStates')]
+    public function test_hours_move_until_the_review_ends(string $now, bool $closed, int $moves): void
+    {
+        // Arrange
+        Carbon::setTestNow($now);
+        $data = $this->fixture();
+        if ($closed) {
+            $this->closeMonth($data->member, '2027-01-01');
+        }
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()]);
+
+        // Assert
+        $response->assertNoContent();
+        $this->assertSame($data->y->getKey(), $this->fresh($entry)->project_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, $moves);
+    }
+
+    public function test_after_the_review_nothing_can_be_moved(): void
+    {
+        // Arrange
+        Carbon::setTestNow('2027-03-03 10:00:00');
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()]);
+
+        // Assert
+        $response->assertStatus(422)->assertJsonPath('errors.month', [self::REVIEW_ENDED_MESSAGE]);
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+        $this->listEntries($data->organization)->assertOk()->assertJsonPath('data.state', 'final');
+    }
+
+    public function test_a_month_without_a_lock_or_in_the_future_is_not_found(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $this->actAs($data->user);
+
+        // Act + Assert: decided before the body, which is empty here and would answer 422
+        foreach (['2026-12', '2027-03'] as $month) {
+            $this->listEntries($data->organization, $month)->assertNotFound();
+            $this->move($data->organization, [], $month)->assertNotFound();
+        }
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function unmovableEntries(): array
+    {
+        return [
+            'an unknown id' => ['unknown'],
+            'another person\'s entry' => ['another person'],
+            'a running timer' => ['running'],
+            'an entry of another month' => ['other month'],
+            'time on an absence project' => ['absence'],
+            'a break' => ['break'],
+        ];
+    }
+
+    #[DataProvider('unmovableEntries')]
+    public function test_an_entry_that_cannot_be_moved_refuses_the_whole_request(string $case): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $good = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $badId = match ($case) {
+            'unknown' => '00000000-0000-4000-8000-000000000000',
+            'another person' => $this->workEntry($data->ownerMember, $data->x, '2027-01-12 08:00:00', self::HOUR)->getKey(),
+            'running' => $this->workEntry($data->member, $data->x, '2027-01-12 08:00:00', self::HOUR, ['end' => null])->getKey(),
+            'other month' => $this->workEntry($data->member, $data->x, '2027-02-01 08:00:00', self::HOUR)->getKey(),
+            'absence' => $this->workEntry($data->member, $this->absenceProject($data->organization), '2027-01-12 08:00:00', self::HOUR)->getKey(),
+            'break' => $this->workEntry($data->member, null, '2027-01-12 08:00:00', self::HOUR, ['type' => TimeEntryType::Break])->getKey(),
+            default => $this->fail('Unknown case '.$case),
+        };
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$good->getKey(), $badId],
+            'project_id' => $data->y->getKey(),
+        ]);
+
+        // Assert
+        $response->assertStatus(422)->assertJsonPath('errors.entry_ids', [self::CHANGED_MESSAGE]);
+        $this->assertSame($data->x->getKey(), $this->fresh($good)->project_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+    }
+
+    public function test_an_entry_already_on_the_target_refuses_the_whole_request(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $onX = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $onY = $this->workEntry($data->member, $data->y, '2027-01-12 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, [
+            'entry_ids' => [$onX->getKey(), $onY->getKey()],
+            'project_id' => $data->y->getKey(),
+        ]);
+
+        // Assert
+        $response->assertStatus(422)->assertJsonPath('errors.project_id', [
+            'Some of these hours are already on Project Y. Choose another project or clear them.',
+        ]);
+        $this->assertSame($data->x->getKey(), $this->fresh($onX)->project_id);
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function unusableTargets(): array
+    {
+        return [
+            'an absence project' => ['absence'],
+            'an archived project' => ['archived'],
+            'a project of another organization' => ['foreign'],
+            'a private project of others' => ['private'],
+        ];
+    }
+
+    #[DataProvider('unusableTargets')]
+    public function test_a_project_the_person_cannot_use_is_refused(string $case): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $factory = Project::factory()->forOrganization($data->organization);
+        switch ($case) {
+            case 'absence':
+                $target = $this->absenceProject($data->organization);
+                $target->is_public = true;
+                $target->save();
+                break;
+            case 'archived':
+                $target = $factory->isPublic()->archived()->create();
+                break;
+            case 'foreign':
+                $target = Project::factory()->isPublic()->create();
+                break;
+            default:
+                $target = $factory->isPrivate()->create();
+        }
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $target->getKey()]);
+
+        // Assert
+        $response->assertStatus(422)->assertJsonPath('errors.project_id', ['The selected project id is invalid.']);
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+    }
+
+    public function test_a_task_must_belong_to_the_target_project(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $private = Project::factory()->forOrganization($data->organization)->addMember($data->member)->create();
+        $taskOfX = Task::factory()->forProject($data->x)->forOrganization($data->organization)->create();
+        $taskOfPrivate = Task::factory()->forProject($private)->forOrganization($data->organization)->create();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR, ['task_id' => $taskOfX->getKey()]);
+        $this->actAs($data->user);
+
+        // Act + Assert
+        $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $data->y->getKey(),
+            'task_id' => $taskOfX->getKey(),
+        ])->assertStatus(422)->assertJsonPath('errors.task_id', ['The selected task id is invalid.']);
+        $this->assertSame($data->x->getKey(), $this->fresh($entry)->project_id);
+
+        $this->move($data->organization, [
+            'entry_ids' => [$entry->getKey()],
+            'project_id' => $private->getKey(),
+            'task_id' => $taskOfPrivate->getKey(),
+        ])->assertNoContent();
+        $this->assertSame($private->getKey(), $this->fresh($entry)->project_id);
+        $this->assertSame($taskOfPrivate->getKey(), $this->fresh($entry)->task_id);
+    }
+
+    public function test_time_without_a_project_can_get_one(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, null, '2027-01-11 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $data->y->getKey()]);
+
+        // Assert
+        $response->assertNoContent();
+        $this->assertSame($data->y->getKey(), $this->fresh($entry)->project_id);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'time_entry_id' => $entry->getKey(),
+            'from_project_id' => null,
+            'to_project_id' => $data->y->getKey(),
+        ]);
+    }
+
+    public function test_billable_and_the_rate_follow_the_target_project(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $client = Project::factory()->forOrganization($data->organization)->isPublic()->billable(10000)->create();
+        $internal = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', self::HOUR);
+        $billed = $this->workEntry($data->member, $client, '2027-01-12 08:00:00', self::HOUR, ['billable' => true, 'billable_rate' => 10000]);
+        $this->actAs($data->user);
+
+        // Act + Assert
+        $this->move($data->organization, ['entry_ids' => [$internal->getKey()], 'project_id' => $client->getKey()])->assertNoContent();
+        $this->assertTrue($this->fresh($internal)->billable);
+        $this->assertSame(10000, $this->fresh($internal)->billable_rate);
+
+        $this->move($data->organization, ['entry_ids' => [$billed->getKey()], 'project_id' => $data->y->getKey()])->assertNoContent();
+        $this->assertFalse($this->fresh($billed)->billable);
+        $this->assertNull($this->fresh($billed)->billable_rate);
+    }
+
+    public function test_without_billable_rates_a_move_never_sets_billable(): void
+    {
+        // Arrange: set before any request, the controller is kept between the requests of a test
+        $this->actAsOrganizationWithoutBillableRates();
+        $data = $this->fixture();
+        $client = Project::factory()->forOrganization($data->organization)->isPublic()->billable(10000)->create();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->move($data->organization, ['entry_ids' => [$entry->getKey()], 'project_id' => $client->getKey()]);
+
+        // Assert
+        $response->assertNoContent();
+        $this->assertFalse($this->fresh($entry)->billable);
+        $this->assertNull($this->fresh($entry)->billable_rate);
+    }
+
+    public function test_a_project_change_in_the_normal_editor_is_recorded(): void
+    {
+        // Arrange
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+
+        // Act: the person, then the Owner
+        $this->edit($data->organization, $data->user, $entry, ['project_id' => $data->y->getKey()])->assertOk();
+        $this->edit($data->organization, $data->owner, $entry, ['project_id' => $data->x->getKey()])->assertOk();
+
+        // Assert
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 2);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'from_project_id' => $data->x->getKey(),
+            'to_project_id' => $data->y->getKey(),
+            'seconds' => 8 * self::HOUR,
+            'moved_by_user_id' => $data->user->getKey(),
+        ]);
+        $this->assertDatabaseHas(TimeEntryProjectMove::class, [
+            'member_id' => $data->member->getKey(),
+            'from_project_id' => $data->y->getKey(),
+            'to_project_id' => $data->x->getKey(),
+            'moved_by_user_id' => $data->owner->getKey(),
+        ]);
+    }
+
+    public function test_a_project_change_in_an_open_month_is_not_recorded(): void
+    {
+        // Arrange
+        Carbon::setTestNow('2027-02-03 10:00:00');
+        $data = $this->fixture();
+        $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+
+        // Act
+        $response = $this->edit($data->organization, $data->user, $entry, ['project_id' => $data->y->getKey()]);
+
+        // Assert
+        $response->assertOk();
+        $this->assertDatabaseCount(TimeEntryProjectMove::class, 0);
+    }
+}
