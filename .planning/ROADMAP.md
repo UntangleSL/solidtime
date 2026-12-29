@@ -569,7 +569,7 @@ Plans:
 - [x] 10-04-PLAN.md — HR card with preview, and read-only data (USER-01, USER-03, HRIS-01, HRIS-03)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 10-05-PLAN.md — Ledger, owner note, deploy and the owner's first preview (USER-01..03, FLEX-01..03)
+- [x] 10-05-PLAN.md — Ledger, owner note, deploy and the owner's first preview (USER-01..03, FLEX-01..03)
 
 ## Progress
 

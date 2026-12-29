@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 current_phase: 10
 current_phase_name: People, Groups and No Minimum Hours
 status: executing
-stopped_at: Phase 10 built (10-01 to 10-04); CI, deploy and first preview pending (10-05)
+stopped_at: Phase 10 deployed (sha-8f59058); owner sets HR_API_TOKEN, previews and applies
 last_updated: "2026-12-01T15:45:49.924Z"
 last_activity: 2026-12-29
 last_activity_desc: Phase 10 built
@@ -12,7 +12,7 @@ progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 141
-  completed_plans: 140
+  completed_plans: 141
   percent: 96
 ---
 
@@ -25,13 +25,13 @@ Total Phases: 5
 See: .planning/PROJECT.md (updated 2026-10-19)
 
 **Core value:** A user opens the solidtime calendar and their Outlook meetings are already there, so logging meeting time to the right project takes one click instead of re-typing it from Outlook.
-**Current focus:** Phase 10 planned, waiting for the go-ahead; owner UAT of Phases 7, 8, 9 and 9.1 pending
+**Current focus:** Phase 10 deployed; first real read of the HR app and owner UAT of Phases 7, 8, 9, 9.1 and 10 pending
 
 ## Current Position
 
 Phase: 10 — People, Groups and No Minimum Hours
-Plan: 4 of 5 built
-Status: built, CI and deploy pending (Phase 9.1 is deployed, sha-268cd34, owner UAT pending)
+Plan: 5 of 5 built
+Status: deployed (sha-8f59058); connection waits for the owner key, first preview and apply (owner UAT of 7, 8, 9 and 9.1 also pending)
 Last activity: 2026-12-29 — Phase 10 built
 
 Progress: [██████████] 96%
