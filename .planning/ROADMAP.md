@@ -34,7 +34,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 7: Hardening & Release** - Complete deletion cleanup, impersonation guard, clean off switch, documented fork seams and upstream merge rehearsal
 - [x] **Phase 8: Project Hour Budgets & Profitability** - Each project carries its contract terms (hours and EUR, renewing); billable time consumes them; profitability by project, client and month with projection to close; team chargeability
 - [x] **Phase 9: People Assignment & Occupancy** - People assigned to projects with planned hours per month, occupancy, holiday calendars and days off; employees see their assignment
-- [ ] **Phase 9.1: Way of Working (Plan vs Actual)** (INSERTED) - People close their month, a longer project review where they can still move hours between projects, "Missing hours", and plan vs actual with pace for each role
+- [x] **Phase 9.1: Way of Working (Plan vs Actual)** (INSERTED) - People close their month, a longer project review where they can still move hours between projects, "Missing hours", and plan vs actual with pace for each role
 
 ## Phase Details
 
@@ -560,4 +560,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 7. Hardening & Release | 7/7 | Complete (owner UAT pending) | 2026-11-27 |
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
-| 9.1 Way of Working (Plan vs Actual) | 9/9 | Verified locally, deploy pending (Actions disabled) | - |
+| 9.1 Way of Working (Plan vs Actual) | 9/9 | Complete (owner UAT pending) | 2026-12-29 |
