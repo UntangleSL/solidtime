@@ -25,8 +25,12 @@ export interface SettingsCostRate {
 export interface SettingsWorkWeek {
     id: string;
     effective_from: string;
+    // Of a row without minimum hours: the reference hours agreed (0 when there are none).
     weekly_seconds: number;
-    target_percent: number;
+    // Null when nobody set one.
+    target_percent: number | null;
+    // From this date the person has no minimum hours (Phase 10, O-01).
+    no_minimum: boolean;
 }
 
 export interface SettingsPerson {
@@ -38,6 +42,7 @@ export interface SettingsPerson {
     hourly_cost_cents: number | null;
     weekly_seconds: number | null;
     target_percent: number | null;
+    no_minimum: boolean;
     since: string | null;
     // Histories, newest first.
     cost_rates: SettingsCostRate[];
@@ -129,8 +134,7 @@ function parseWorkWeek(value: unknown): SettingsWorkWeek | null {
         !isRecord(value) ||
         !isString(value.id) ||
         !isString(value.effective_from) ||
-        !isNumber(value.weekly_seconds) ||
-        !isNumber(value.target_percent)
+        !isNumber(value.weekly_seconds)
     ) {
         return null;
     }
@@ -138,7 +142,8 @@ function parseWorkWeek(value: unknown): SettingsWorkWeek | null {
         id: value.id,
         effective_from: value.effective_from,
         weekly_seconds: value.weekly_seconds,
-        target_percent: value.target_percent,
+        target_percent: numberOrNull(value.target_percent),
+        no_minimum: value.no_minimum === true,
     };
 }
 
@@ -158,6 +163,7 @@ export function parsePerson(value: unknown): SettingsPerson | null {
         hourly_cost_cents: numberOrNull(value.hourly_cost_cents),
         weekly_seconds: numberOrNull(value.weekly_seconds),
         target_percent: numberOrNull(value.target_percent),
+        no_minimum: value.no_minimum === true,
         since: isString(value.since) ? value.since : null,
         cost_rates: newestFirst(list(value.cost_rates, parseCostRate)),
         work_weeks: newestFirst(list(value.work_weeks, parseWorkWeek)),
@@ -299,11 +305,15 @@ export async function deleteCostRate(
     );
 }
 
-export interface WorkWeekInput {
-    effective_from: string;
-    weekly_seconds: number;
-    target_percent: number;
-}
+/** An ordinary working week, or no minimum hours from a date on (then the date is all it needs). */
+export type WorkWeekInput =
+    | {
+          effective_from: string;
+          weekly_seconds: number;
+          target_percent: number;
+          no_minimum: false;
+      }
+    | { effective_from: string; no_minimum: true };
 
 export async function addWorkWeek(
     organizationUrl: string,

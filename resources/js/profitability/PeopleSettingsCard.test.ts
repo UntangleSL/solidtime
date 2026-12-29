@@ -34,6 +34,7 @@ const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
 
 const labels = {
     common: {
+        no_minimum: 'No minimum hours',
         former_member: 'Former member',
         load_error: 'Couldn’t load profitability figures.',
         try_again: 'Try again',
@@ -247,6 +248,29 @@ describe('PeopleSettingsCard', () => {
 
         const carla = row('m-3').querySelectorAll('[data-testid="profitability-settings-not-set"]');
         expect(carla).toHaveLength(2);
+    });
+
+    it('shows No minimum hours and no target, without the Not set warning', async () => {
+        axiosGet.mockImplementation(async (url: string) =>
+            url === `${ORG_URL}/settings/calendars`
+                ? { data: calendarsPayload }
+                : {
+                      data: {
+                          data: [
+                              person({ weekly_seconds: 0, target_percent: null, no_minimum: true }),
+                              person({ member_id: 'm-2', target_percent: null }),
+                          ],
+                      },
+                  }
+        );
+        await mountCard();
+        const cells = (memberId: string) =>
+            Array.from(row(memberId).querySelectorAll('td')).map((cell) =>
+                cell.textContent?.trim()
+            );
+        expect(cells('m-1').slice(3, 5)).toEqual(['No minimum hours', '--']);
+        expect(cells('m-2').slice(3, 5)).toEqual(['40 h', '--']);
+        expect(document.querySelector('[data-testid="profitability-settings-not-set"]')).toBe(null);
     });
 
     it('lists placeholders with the Former member badge', async () => {

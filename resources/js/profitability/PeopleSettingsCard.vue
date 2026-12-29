@@ -235,7 +235,10 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                                 </span>
                             </td>
                             <td :class="NUMBER_CELL">
-                                <template v-if="person.weekly_seconds !== null">
+                                <template v-if="person.no_minimum">
+                                    {{ label('common.no_minimum') }}
+                                </template>
+                                <template v-else-if="person.weekly_seconds !== null">
                                     {{ format.hours(person.weekly_seconds) }}
                                 </template>
                                 <span
@@ -261,6 +264,10 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                             <td :class="NUMBER_CELL">
                                 <template v-if="person.target_percent !== null">
                                     {{ person.target_percent }} %
+                                </template>
+                                <template
+                                    v-else-if="person.no_minimum || person.weekly_seconds !== null">
+                                    --
                                 </template>
                             </td>
                             <td :class="NUMBER_CELL">

@@ -73,6 +73,54 @@ describe('parsers', () => {
         expect(ana?.hourly_cost_cents).toBe(4500);
         expect(ana?.cost_rates.map((rate) => rate.id)).toEqual(['r-2', 'r-1']);
         expect(ana?.work_weeks[0]?.target_percent).toBe(75);
+        // Without the flag nobody is without minimum hours.
+        expect(ana?.no_minimum).toBe(false);
+        expect(ana?.work_weeks[0]?.no_minimum).toBe(false);
+    });
+
+    it('reads no minimum hours on the person and on its row, with or without a target', () => {
+        const people = parsePeople({
+            data: [
+                person({
+                    weekly_seconds: 108000,
+                    target_percent: null,
+                    no_minimum: true,
+                    work_weeks: [
+                        {
+                            id: 'w-1',
+                            effective_from: '2026-01-01',
+                            weekly_seconds: 144000,
+                            target_percent: null,
+                            no_minimum: false,
+                        },
+                        {
+                            id: 'w-2',
+                            effective_from: '2026-11-01',
+                            weekly_seconds: 108000,
+                            target_percent: null,
+                            no_minimum: true,
+                        },
+                    ],
+                }),
+            ],
+        });
+        expect(people?.[0]).toMatchObject({ no_minimum: true, target_percent: null });
+        expect(people?.[0]?.work_weeks).toEqual([
+            {
+                id: 'w-2',
+                effective_from: '2026-11-01',
+                weekly_seconds: 108000,
+                target_percent: null,
+                no_minimum: true,
+            },
+            {
+                id: 'w-1',
+                effective_from: '2026-01-01',
+                weekly_seconds: 144000,
+                target_percent: null,
+                no_minimum: false,
+            },
+        ]);
     });
 
     it('keeps missing current values as null and flags placeholders', () => {
@@ -203,11 +251,19 @@ describe('requests', () => {
             effective_from: '2026-11-01',
             weekly_seconds: 144000,
             target_percent: 75,
+            no_minimum: false,
         });
         expect(axiosPost).toHaveBeenLastCalledWith(`${ORG_URL}/settings/people/m-1/work-weeks`, {
             effective_from: '2026-11-01',
             weekly_seconds: 144000,
             target_percent: 75,
+            no_minimum: false,
+        });
+
+        await addWorkWeek(ORG_URL, 'm-1', { effective_from: '2026-12-01', no_minimum: true });
+        expect(axiosPost).toHaveBeenLastCalledWith(`${ORG_URL}/settings/people/m-1/work-weeks`, {
+            effective_from: '2026-12-01',
+            no_minimum: true,
         });
 
         await deleteWorkWeek(ORG_URL, 'm-1', 'w-1');

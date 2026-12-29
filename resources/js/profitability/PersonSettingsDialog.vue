@@ -14,8 +14,11 @@ import { Button } from '@/packages/ui/src';
 import DialogModal from '@/packages/ui/src/DialogModal.vue';
 import DangerButton from '@/packages/ui/src/Buttons/DangerButton.vue';
 import SecondaryButton from '@/packages/ui/src/Buttons/SecondaryButton.vue';
+import Checkbox from '@/packages/ui/src/Input/Checkbox.vue';
 import DatePicker from '@/packages/ui/src/Input/DatePicker.vue';
 import {
+    Field,
+    FieldContent,
     FieldDescription,
     FieldError,
     FieldLabel,
@@ -98,6 +101,8 @@ const DEFAULT_TARGET = 75;
 const weekDate = ref<string | null>(firstDayOfCurrentMonth());
 const weekHours = ref<number | null>(DEFAULT_HOURS);
 const weekTarget = ref<number | null>(DEFAULT_TARGET);
+// "No minimum hours" (Phase 10, O-01) is one more dated row of the history: only its date is asked for.
+const weekNoMinimum = ref(false);
 const weekError = ref<string | null>(null);
 const weekSaving = ref(false);
 
@@ -112,6 +117,7 @@ watch(
         weekDate.value = firstDayOfCurrentMonth();
         weekHours.value = DEFAULT_HOURS;
         weekTarget.value = DEFAULT_TARGET;
+        weekNoMinimum.value = false;
         weekError.value = null;
         pending.value = null;
     }
@@ -133,9 +139,15 @@ function onCostInput(event: Event) {
 const canAddWeek = computed(
     () =>
         pickerDate(weekDate.value) !== null &&
-        isAmount(weekHours.value, 168) &&
-        isAmount(weekTarget.value, 100)
+        (weekNoMinimum.value || (isAmount(weekHours.value, 168) && isAmount(weekTarget.value, 100)))
 );
+
+/** "No minimum hours", with the reference hours when some were agreed: "No minimum hours · 30 h". */
+function weekText(week: SettingsWorkWeek): string {
+    if (!week.no_minimum) return format.hours(week.weekly_seconds);
+    const text = label('common.no_minimum');
+    return week.weekly_seconds > 0 ? `${text} · ${format.hours(week.weekly_seconds)}` : text;
+}
 
 async function addCost() {
     const person = props.person;
@@ -173,11 +185,18 @@ async function addWeek() {
     weekSaving.value = true;
     weekError.value = null;
     try {
-        await addWorkWeek(organizationUrl.value, person.member_id, {
-            effective_from: effectiveFrom,
-            weekly_seconds: hoursToSeconds(weekHours.value as number),
-            target_percent: Math.round(weekTarget.value as number),
-        });
+        await addWorkWeek(
+            organizationUrl.value,
+            person.member_id,
+            weekNoMinimum.value
+                ? { effective_from: effectiveFrom, no_minimum: true }
+                : {
+                      effective_from: effectiveFrom,
+                      weekly_seconds: hoursToSeconds(weekHours.value as number),
+                      target_percent: Math.round(weekTarget.value as number),
+                      no_minimum: false,
+                  }
+        );
         toast('admin.toasts.work_week_added');
         await invalidate();
     } catch (error) {
@@ -385,6 +404,20 @@ const CELL =
                     <FieldDescription class="text-text-secondary">
                         {{ label('admin.settings.dialog.work_week_helper') }}
                     </FieldDescription>
+                    <Field orientation="horizontal">
+                        <Checkbox
+                            id="profitability-work-week-no-minimum"
+                            v-model:checked="weekNoMinimum"
+                            data-testid="profitability-work-week-no-minimum" />
+                        <FieldContent>
+                            <FieldLabel for="profitability-work-week-no-minimum">
+                                {{ label('admin.settings.dialog.no_minimum') }}
+                            </FieldLabel>
+                            <FieldDescription class="text-text-secondary">
+                                {{ label('admin.settings.dialog.no_minimum_helper') }}
+                            </FieldDescription>
+                        </FieldContent>
+                    </Field>
                     <div class="flex flex-wrap items-end gap-3">
                         <div class="grid gap-1.5 w-44">
                             <FieldLabel class="text-xs text-text-secondary">
@@ -394,7 +427,7 @@ const CELL =
                                 v-model="weekDate"
                                 data-testid="profitability-work-week-date" />
                         </div>
-                        <div class="grid gap-1.5 w-32">
+                        <div v-if="!weekNoMinimum" class="grid gap-1.5 w-32">
                             <FieldLabel class="text-xs text-text-secondary">
                                 {{ label('admin.settings.dialog.hours_per_week') }}
                             </FieldLabel>
@@ -413,7 +446,7 @@ const CELL =
                                 </NumberFieldContent>
                             </NumberField>
                         </div>
-                        <div class="grid gap-1.5 w-28">
+                        <div v-if="!weekNoMinimum" class="grid gap-1.5 w-28">
                             <FieldLabel class="text-xs text-text-secondary">
                                 {{ label('admin.settings.dialog.target') }}
                             </FieldLabel>
@@ -467,8 +500,14 @@ const CELL =
                                 :key="week.id"
                                 data-testid="profitability-work-week-row">
                                 <td :class="CELL">{{ format.date(week.effective_from) }}</td>
-                                <td :class="CELL">{{ format.hours(week.weekly_seconds) }}</td>
-                                <td :class="CELL">{{ week.target_percent }} %</td>
+                                <td :class="CELL">{{ weekText(week) }}</td>
+                                <td :class="CELL">
+                                    {{
+                                        week.target_percent === null
+                                            ? '--'
+                                            : `${week.target_percent} %`
+                                    }}
+                                </td>
                                 <td :class="[CELL, 'pr-0 text-right']">
                                     <Button
                                         variant="ghost"

@@ -31,7 +31,7 @@ const axiosDelete = vi.mocked(axios.delete);
 const ORG_URL = 'https://app.example.test/profitability/organizations/org-1';
 
 const labels = {
-    common: { save_error: 'Couldn’t save your changes.' },
+    common: { save_error: 'Couldn’t save your changes.', no_minimum: 'No minimum hours' },
     admin: {
         settings: {
             per_hour: ':value / h',
@@ -45,6 +45,8 @@ const labels = {
                 hours_per_week: 'Hours per week',
                 target: 'Target',
                 add_work_week: 'Add working week',
+                no_minimum: 'No minimum hours',
+                no_minimum_helper: 'For interns, freelancers and externals.',
                 work_week_helper:
                     'Available hours are the working week spread over Monday to Friday.',
                 history_empty: 'No values yet.',
@@ -84,13 +86,20 @@ function person(overrides: Partial<SettingsPerson> = {}): SettingsPerson {
         hourly_cost_cents: 4500,
         weekly_seconds: 144000,
         target_percent: 75,
+        no_minimum: false,
         since: '2026-11-01',
         cost_rates: [
             { id: 'r-2', effective_from: '2026-11-01', hourly_cost_cents: 4500 },
             { id: 'r-1', effective_from: '2026-01-01', hourly_cost_cents: 4000 },
         ],
         work_weeks: [
-            { id: 'w-1', effective_from: '2026-01-01', weekly_seconds: 144000, target_percent: 75 },
+            {
+                id: 'w-1',
+                effective_from: '2026-01-01',
+                weekly_seconds: 144000,
+                target_percent: 75,
+                no_minimum: false,
+            },
         ],
         ...overrides,
     };
@@ -222,8 +231,70 @@ describe('PersonSettingsDialog', () => {
             effective_from: '2026-12-01',
             weekly_seconds: 135000,
             target_percent: 80,
+            no_minimum: false,
         });
         expect(addNotification).toHaveBeenCalledWith('success', 'Working week added.');
+    });
+
+    it('needs only the date for a person without minimum hours', async () => {
+        const dialog = mountDialog();
+        await flushPromises();
+        // An invalid week does not matter once the fields are gone.
+        dialog.findAllComponents(NumberField)[1]?.vm.$emit('update:modelValue', undefined);
+        await flushPromises();
+        expect((one('profitability-add-work-week') as HTMLButtonElement).disabled).toBe(true);
+
+        const checkbox = one('profitability-work-week-no-minimum') as HTMLInputElement;
+        expect(checkbox.checked).toBe(false);
+        expect(document.querySelector(`label[for="${checkbox.id}"]`)?.textContent).toContain(
+            'No minimum hours'
+        );
+        await click('profitability-work-week-no-minimum');
+        expect(byTestId('profitability-work-week-hours')).toHaveLength(0);
+        expect(byTestId('profitability-work-week-target')).toHaveLength(0);
+
+        dialog
+            .findAllComponents(DatePicker)[1]
+            ?.vm.$emit('update:modelValue', '2026-12-01T00:00:00Z');
+        await flushPromises();
+        await click('profitability-add-work-week');
+        expect(axiosPost).toHaveBeenCalledWith(`${ORG_URL}/settings/people/m-1/work-weeks`, {
+            effective_from: '2026-12-01',
+            no_minimum: true,
+        });
+        expect(addNotification).toHaveBeenCalledWith('success', 'Working week added.');
+    });
+
+    it('starts unchecked for another person', async () => {
+        const dialog = mountDialog();
+        await flushPromises();
+        await click('profitability-work-week-no-minimum');
+        await dialog.setProps({ person: person({ member_id: 'm-2', name: 'Bruno' }) });
+        await flushPromises();
+        expect((one('profitability-work-week-no-minimum') as HTMLInputElement).checked).toBe(false);
+        expect(byTestId('profitability-work-week-hours')).toHaveLength(1);
+    });
+
+    it('reads No minimum hours in the history, with the reference hours, and deletes the row', async () => {
+        const row = { weekly_seconds: 0, target_percent: null, no_minimum: true };
+        mountDialog(
+            person({
+                work_weeks: [
+                    { ...row, id: 'w-3', effective_from: '2026-11-01', weekly_seconds: 108000 },
+                    { ...row, id: 'w-2', effective_from: '2026-06-01' },
+                ],
+            })
+        );
+        await flushPromises();
+        const cells = byTestId('profitability-work-week-row').map((element) =>
+            Array.from(element.querySelectorAll('td')).map((cell) => cell.textContent?.trim())
+        );
+        expect(cells[0]?.slice(1, 3)).toEqual(['No minimum hours · 30 h', '--']);
+        expect(cells[1]?.slice(1, 3)).toEqual(['No minimum hours', '--']);
+
+        await click('profitability-delete-work-week', 1);
+        await click('profitability-delete-confirm-button');
+        expect(axiosDelete).toHaveBeenCalledWith(`${ORG_URL}/settings/people/m-1/work-weeks/w-2`);
     });
 
     it('sends the 40 h / 75 % defaults when the working week row is untouched', async () => {
