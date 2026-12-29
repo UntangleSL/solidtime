@@ -560,4 +560,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 7. Hardening & Release | 7/7 | Complete (owner UAT pending) | 2026-11-27 |
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
-| 9.1 Way of Working (Plan vs Actual) | 9/9 | Built, CI pending (Actions disabled) | - |
+| 9.1 Way of Working (Plan vs Actual) | 9/9 | Verified locally, deploy pending (Actions disabled) | - |

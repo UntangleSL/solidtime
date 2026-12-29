@@ -131,13 +131,13 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 
 ### Way of Working (WORK)
 
-- [ ] **WORK-01**: Each person closes their own month, early or automatically when the close period ends (default 7 calendar days after month end, Europe/Madrid), and can reopen it until then; closed time cannot be created, deleted or resized by anyone except Owner/Admin
-- [ ] **WORK-02**: During the project review (default 23 calendar days after the close period) a person can move closed hours, or part of an entry, to another project without changing their total and without approval; afterwards only Owner/Admin can change them
-- [ ] **WORK-03**: Owner/Admin configure the close period, the review period and the first month the locks apply to; earlier months stay editable
-- [ ] **WORK-04**: Hours a person did not report (available minus logged, never below zero) show as "Missing hours", a calculated non-billable line; no time entries are created
-- [ ] **WORK-05**: A project manager sees per person assigned, logged and deviation for the month, its state (provisional, in review, final) and the hours moved between projects after the close
-- [ ] **WORK-06**: An employee sees on their Dashboard, per project, pace by elapsed working days and their unassigned hours; exceeding an assignment is shown, never blocked
-- [ ] **WORK-07**: The Occupancy tab shows assigned % per person, team average, unassigned hours and past plan vs actual deviation
+- [x] **WORK-01**: Each person closes their own month, early or automatically when the close period ends (default 7 calendar days after month end, Europe/Madrid), and can reopen it until then; closed time cannot be created, deleted or resized by anyone except Owner/Admin
+- [x] **WORK-02**: During the project review (default 23 calendar days after the close period) a person can move closed hours, or part of an entry, to another project without changing their total and without approval; afterwards only Owner/Admin can change them
+- [x] **WORK-03**: Owner/Admin configure the close period, the review period and the first month the locks apply to; earlier months stay editable
+- [x] **WORK-04**: Hours a person did not report (available minus logged, never below zero) show as "Missing hours", a calculated non-billable line; no time entries are created
+- [x] **WORK-05**: A project manager sees per person assigned, logged and deviation for the month, its state (provisional, in review, final) and the hours moved between projects after the close
+- [x] **WORK-06**: An employee sees on their Dashboard, per project, pace by elapsed working days and their unassigned hours; exceeding an assignment is shown, never blocked
+- [x] **WORK-07**: The Occupancy tab shows assigned % per person, team average, unassigned hours and past plan vs actual deviation
 
 ## v2 Requirements
 
@@ -239,13 +239,13 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 | PEOP-04 | Phase 9 | Complete |
 | PEOP-05 | Phase 9 | Complete |
 | PEOP-06 | Phase 9 | Complete |
-| WORK-01 | Phase 9.1 | Pending |
-| WORK-02 | Phase 9.1 | Pending |
-| WORK-03 | Phase 9.1 | Pending |
-| WORK-04 | Phase 9.1 | Pending |
-| WORK-05 | Phase 9.1 | Pending |
-| WORK-06 | Phase 9.1 | Pending |
-| WORK-07 | Phase 9.1 | Pending |
+| WORK-01 | Phase 9.1 | Complete |
+| WORK-02 | Phase 9.1 | Complete |
+| WORK-03 | Phase 9.1 | Complete |
+| WORK-04 | Phase 9.1 | Complete |
+| WORK-05 | Phase 9.1 | Complete |
+| WORK-06 | Phase 9.1 | Complete |
+| WORK-07 | Phase 9.1 | Complete |
 
 **Coverage:**
 - v1 requirements: 45 total
