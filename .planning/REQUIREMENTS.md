@@ -161,12 +161,19 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 - **HRIS-03**: People of the Microsoft 365 operation groups are created in solidtime before their first sign-in, with the role that matches their group; leaving the groups removes access and keeps their hours
 - **HRIS-04**: Owner/Admin see which people could not be matched between the HR app, Microsoft 365 and solidtime
 
-### Reminders (draft, owner request 2026-12-29, not discussed yet)
+### People without minimum hours (draft, owner decision 2026-12-29)
 
-- **REMI-01**: A "Pending" list in the app shows each person what they still have to do, according to their role and permissions
-- **REMI-02**: The same pending items are sent by email on a schedule, grouped in one message and only when something is pending
-- **REMI-03**: Employees are reminded of hours to log, meetings to confirm and the month to close; project managers of plan and assignment gaps; Owner/Admin of missing configuration
-- **REMI-04**: Owner/Admin configure which reminders exist and when they are sent
+- **FLEX-01**: Interns, freelancers and other externals have no minimum hours: they may log time or not, and never get missing hours or reminders to log them
+- **FLEX-02**: A project manager can plan hours for them on a project; without a plan, only what they report counts (today a person without a working week cannot be given planned hours)
+- **FLEX-03**: Owner/Admin mark who has no minimum hours; they are not reported as "working week not set"
+
+### Reminders (draft, owner decisions 2026-12-29)
+
+- **REMI-01**: A "Notifications" area in the app shows each person their pending items, according to their role and permissions; each one opens the place where it is solved
+- **REMI-02**: A pending item leaves the list by itself when it is solved
+- **REMI-03**: Each kind of reminder is in-app only, or in-app and email; email is kept for the few that matter and grouped in one message
+- **REMI-04**: Each person chooses in their profile which reminder emails they receive; the in-app notifications stay
+- **REMI-05**: Employees are reminded of hours to log, meetings to confirm and the month to close; project managers of plan and assignment gaps; Owner/Admin of missing configuration
 
 ## Out of Scope
 
@@ -268,4 +275,4 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 
 ---
 *Requirements defined: 2026-10-19*
-*Last updated: 2026-12-29 (drafts added to v2: HRIS-01..04, REMI-01..04)*
+*Last updated: 2026-12-29 (drafts added to v2: HRIS-01..04, FLEX-01..03, REMI-01..05)*
