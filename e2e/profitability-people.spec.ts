@@ -210,6 +210,8 @@ test('admin creates a holiday calendar and assigns it to a person', async ({
     await expect(page.getByText('Holiday calendar created.')).toBeVisible();
     const editor = page.getByTestId('profitability-holiday-calendar-dialog');
     await expect(editor.getByTestId('profitability-calendar-rename-input')).toHaveValue('Madrid');
+    // The create dialog hands the focus back while it closes, which would close the date picker
+    await expect(page.getByTestId('profitability-create-calendar')).toHaveCount(0);
 
     // A weekday holiday next month
     await pickDate(page, editor.getByTestId('profitability-holiday-date'), weekdayOfMonth(1));
