@@ -201,6 +201,7 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
         bool $closed = false,
         ?int $available = null,
         ?int $elapsed = null,
+        bool $noMinimum = false,
     ): array {
         return [
             'member_id' => $person->member->getKey(),
@@ -210,6 +211,7 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
             'logged_seconds' => $logged,
             'closed' => $closed,
             'available_seconds' => $available,
+            'no_minimum' => $noMinimum,
             'elapsed_seconds' => $elapsed,
         ];
     }
@@ -699,5 +701,39 @@ class ProjectMonthReviewTest extends TestCaseWithDatabase
         $this->assertCount(11, $response->json('data.people'));
         $this->assertCount(11, $response->json('data.moves'));
         $this->assertSame($withTwo, $withEleven);
+    }
+
+    public function test_a_person_without_minimum_is_marked_in_the_current_and_in_past_months(): void
+    {
+        // Arrange: Ana has no minimum; Ben stops having one on Monday 15 March
+        $data = $this->fixture();
+        $this->closingSettings($data->organization);
+        $ana = $this->memberOf($data->organization, Role::Employee, 'Ana Alvarez');
+        $this->workWeek($ana->member, '2027-01-01', 0)->update(['no_minimum' => true]);
+        $ben = $this->memberOf($data->organization, Role::Employee, 'Ben Brook');
+        $this->workWeek($ben->member, '2027-01-01', 40);
+        $this->workWeek($ben->member, '2027-03-15', 0)->update(['no_minimum' => true]);
+        foreach (['2027-02-01', '2027-03-01'] as $month) {
+            $this->allocate($ana->member, $data->project, $month, 60);
+            $this->allocate($ben->member, $data->project, $month, 10);
+        }
+        $this->workEntry($ana->member, $data->project, '2027-02-02 08:00:00', 2 * self::HOUR);
+        $this->workEntry($ana->member, $data->project, '2027-03-02 08:00:00', 3 * self::HOUR);
+
+        // Act
+        $past = $this->review($data->organization, $data->pm->user, $data->project, '2027-02');
+        $current = $this->review($data->organization, $data->pm->user, $data->project, '2027-03');
+
+        // Assert
+        $past->assertOk();
+        $this->assertSame([
+            $this->row($ana, 60 * self::HOUR, 2 * self::HOUR, noMinimum: true),
+            $this->row($ben, 10 * self::HOUR, 0),
+        ], $past->json('data.people'));
+        $current->assertOk();
+        $this->assertSame([
+            $this->row($ana, 60 * self::HOUR, 3 * self::HOUR, noMinimum: true),
+            $this->row($ben, 10 * self::HOUR, 0, available: 80 * self::HOUR, elapsed: 56 * self::HOUR, noMinimum: true),
+        ], $current->json('data.people'));
     }
 }

@@ -26,12 +26,14 @@ use Illuminate\Database\Eloquent\Collection;
  * out of internal time (D-08): it would count twice next to the calendar. It only keeps a placeholder
  * listed.
  *
- * The target is the one of the working-week row in force at the capped range end. Every member of the
+ * The target is the one of the working-week row in force at the capped range end, null when nobody set one:
+ * no gap and no status then. A person with any day without minimum hours in the range has no chargeability,
+ * target, gap or status (O-02, O-03), and no weekly hours while that rule is in force today. Every member of the
  * organization is listed; placeholders (former members) only when they have time in the range.
  *
  * Team totals: billable time and calendar absence of everybody listed; chargeability and the
  * available-weighted target only over people with a working week (a person without one has no
- * denominator and would otherwise inflate the team figure).
+ * denominator and would otherwise inflate the team figure) and without a day of no minimum hours.
  *
  * Per-person figures are Owner/Admin data (D-16); the caller gates access before calling this service.
  */
@@ -45,7 +47,7 @@ class ChargeabilityService
 
     /**
      * @return array{
-     *     people: list<array{member_id: string, name: string, is_placeholder: bool, weekly_seconds: int|null, available_seconds: int|null, absence_seconds: int, billable_seconds: int, internal_seconds: int, chargeability: float|null, target_percent: int|null, gap_points: float|null, status: string|null}>,
+     *     people: list<array{member_id: string, name: string, is_placeholder: bool, weekly_seconds: int|null, available_seconds: int|null, no_minimum: bool, absence_seconds: int, billable_seconds: int, internal_seconds: int, chargeability: float|null, target_percent: int|null, gap_points: float|null, status: string|null}>,
      *     team: array{billable_seconds: int, available_seconds: int, absence_seconds: int, internal_seconds: int, chargeability: float|null, target_percent: float|null}
      * }
      */
@@ -70,7 +72,7 @@ class ChargeabilityService
             $absenceProjectIds,
         );
 
-        /** @var array<string, list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null}>> $workWeeks */
+        /** @var array<string, list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null, no_minimum: bool}>> $workWeeks */
         $workWeeks = [];
         MemberWorkWeek::query()
             ->where('organization_id', '=', $organization->getKey())
@@ -81,6 +83,7 @@ class ChargeabilityService
                     'effective_from' => $week->effective_from,
                     'weekly_seconds' => $week->weekly_seconds,
                     'target_percent' => $week->chargeability_target_percent,
+                    'no_minimum' => $week->no_minimum,
                 ];
             });
 
@@ -112,16 +115,18 @@ class ChargeabilityService
             $gross = $availability[$memberId]['gross_seconds'] ?? null;
             $available = $availability[$memberId]['available_seconds'] ?? null;
             $absence = $gross === null || $available === null ? 0 : max(0, $gross - $available);
-            $chargeability = $available === null || $available === 0 ? null : (float) $memberTime['billable_seconds'] / $available;
-            $target = $atRangeEnd['target_percent'] ?? null;
+            $noMinimum = AvailableHoursCalculator::hasNoMinimum($memberWeeks, $range->from, $range->cappedTo);
+            $chargeability = $noMinimum || $available === null || $available === 0 ? null : (float) $memberTime['billable_seconds'] / $available;
+            $target = $noMinimum ? null : ($atRangeEnd['target_percent'] ?? null);
             $gap = $chargeability === null || $target === null ? null : $chargeability * 100 - $target;
 
             $people[] = [
                 'member_id' => $memberId,
                 'name' => $member->user->name,
                 'is_placeholder' => $isPlaceholder,
-                'weekly_seconds' => $current['weekly_seconds'] ?? null,
+                'weekly_seconds' => $current === null || $current['no_minimum'] ? null : $current['weekly_seconds'],
                 'available_seconds' => $available,
+                'no_minimum' => $noMinimum,
                 'absence_seconds' => $absence,
                 'billable_seconds' => $memberTime['billable_seconds'],
                 'internal_seconds' => $memberTime['internal_seconds'],
@@ -138,7 +143,7 @@ class ChargeabilityService
     }
 
     /**
-     * @param  list<array{member_id: string, name: string, is_placeholder: bool, weekly_seconds: int|null, available_seconds: int|null, absence_seconds: int, billable_seconds: int, internal_seconds: int, chargeability: float|null, target_percent: int|null, gap_points: float|null, status: string|null}>  $people
+     * @param  list<array{member_id: string, name: string, is_placeholder: bool, weekly_seconds: int|null, available_seconds: int|null, no_minimum: bool, absence_seconds: int, billable_seconds: int, internal_seconds: int, chargeability: float|null, target_percent: int|null, gap_points: float|null, status: string|null}>  $people
      * @return array{billable_seconds: int, available_seconds: int, absence_seconds: int, internal_seconds: int, chargeability: float|null, target_percent: float|null}
      */
     private function team(array $people): array
@@ -155,7 +160,7 @@ class ChargeabilityService
             $billable += $person['billable_seconds'];
             $absence += $person['absence_seconds'];
             $internal += $person['internal_seconds'];
-            if ($person['available_seconds'] === null) {
+            if ($person['available_seconds'] === null || $person['no_minimum']) {
                 continue;
             }
             $available += $person['available_seconds'];
@@ -179,8 +184,8 @@ class ChargeabilityService
     /**
      * The working-week row in force on a local date: the greatest effective_from on or before it.
      *
-     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null}>  $weeks  oldest first
-     * @return array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null}|null
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null, no_minimum: bool}>  $weeks  oldest first
+     * @return array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null, no_minimum: bool}|null
      */
     private function rowAt(array $weeks, string $date): ?array
     {

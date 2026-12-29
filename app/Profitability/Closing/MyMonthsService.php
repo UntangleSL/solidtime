@@ -28,7 +28,9 @@ use InvalidArgumentException;
  * Months are strings YYYY-MM-01. Figures always cover the whole month. Closing writes one closure row and
  * never a time entry: missing hours stay a calculated figure (P-01). Hours only, no money is read.
  *
- * @phpstan-type MonthRow array{month: string, state: string, closes_on: string, review_ends_on: string, available_seconds: int|null, logged_seconds: int, missing_seconds: int|null}
+ * A month without minimum hours closes on the same dates and has nothing missing (O-02, O-04).
+ *
+ * @phpstan-type MonthRow array{month: string, state: string, closes_on: string, review_ends_on: string, available_seconds: int|null, no_minimum: bool, logged_seconds: int, missing_seconds: int|null}
  * @phpstan-type EntryRow array{id: string, date: string, description: string, seconds: int}
  * @phpstan-type MonthsMeta array{current_month: string, today: string}
  */
@@ -81,7 +83,7 @@ class MyMonthsService
     /**
      * One month with what the person should see before closing it.
      *
-     * @return array{data: array{month: string, state: string, closes_on: string, review_ends_on: string, available_seconds: int|null, logged_seconds: int, missing_seconds: int|null, without_project: array{seconds: int, entries: list<EntryRow>}, working_days_left: int, timer_running: bool}, meta: MonthsMeta}
+     * @return array{data: array{month: string, state: string, closes_on: string, review_ends_on: string, available_seconds: int|null, no_minimum: bool, logged_seconds: int, missing_seconds: int|null, without_project: array{seconds: int, entries: list<EntryRow>}, working_days_left: int, timer_running: bool}, meta: MonthsMeta}
      *
      * @throws ModelNotFoundException<MemberMonthClosure> for a month without a lock or in the future
      */
@@ -201,7 +203,7 @@ class MyMonthsService
     }
 
     /**
-     * One row per month, keyed by month, with one availability and one logged query for all of them.
+     * One row per month, keyed by month, with one working week, one absence and one logged reading for all.
      *
      * @param  list<string>  $months  months the calendar applies to
      * @return array<string, MonthRow>
@@ -220,7 +222,9 @@ class MyMonthsService
             ->get(['month'])
             ->map(static fn (MemberMonthClosure $closure): string => $closure->month->format('Y-m-d'))
             ->all();
-        $available = $this->availability->monthsFor($organization, [$memberId], $months)[$memberId] ?? [];
+        $workWeeks = $this->availability->workWeeks($organization, [$memberId]);
+        $available = $this->availability->monthsFor($organization, [$memberId], $months, $workWeeks)[$memberId] ?? [];
+        $noMinimum = $this->availability->noMinimumMonths($organization, [$memberId], $months, $workWeeks)[$memberId] ?? [];
         $logged = $this->logged->byMemberMonth(
             $organization->getKey(),
             self::date(min($months)),
@@ -243,6 +247,7 @@ class MyMonthsService
                 'closes_on' => $calendar->closesOn($month),
                 'review_ends_on' => $calendar->reviewEndsOn($month),
                 'available_seconds' => $availableSeconds,
+                'no_minimum' => $noMinimum[$month] ?? false,
                 'logged_seconds' => $loggedSeconds,
                 'missing_seconds' => MissingHours::seconds($availableSeconds, $loggedSeconds),
             ];

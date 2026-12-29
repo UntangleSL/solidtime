@@ -20,6 +20,7 @@ return [
     ],
 
     'common' => [
+        'no_minimum' => 'Sin horas mínimas',
         'hours_over' => ':n h de más',
         'hours_left' => 'Quedan :n h',
         'hours_unused' => ':n h sin usar',
@@ -371,6 +372,7 @@ return [
 
     // Todos los miembros, compartido por la prop workPlanning (tarjeta del panel)
     'my_assignments' => [
+        'no_minimum' => 'Sin horas mínimas',
         'title' => 'Mis asignaciones',
         'columns' => [
             'project' => 'Proyecto',
@@ -431,6 +433,7 @@ return [
             'timer_running' => 'Tu temporizador está en marcha. Detenlo para cerrar el mes.',
             'admin_note' => 'Eres propietario o administrador: cerrar marca tu mes como terminado, pero podrás seguir cambiando su tiempo.',
             'no_working_week' => 'No tienes jornada definida, así que no se pueden calcular las horas sin registrar. Pide a un administrador que la defina.',
+            'no_minimum' => 'No tienes horas mínimas, así que no hay horas sin registrar.',
             'consequence' => 'Puedes reabrirlo hasta el :date. Después solo se podrá cambiar el proyecto de estas horas, hasta el :review_date.',
             'consequence_no_review' => 'Puedes reabrirlo hasta el :date. Después será definitivo.',
             'keep_open' => 'Mantener mes abierto',
@@ -633,6 +636,8 @@ return [
                 'cost_helper' => 'Cada coste se aplica desde su fecha hasta el siguiente. Los meses pasados conservan el coste que tenían.',
                 'work_week_legend' => 'Jornada semanal y objetivo de facturabilidad',
                 'hours_per_week' => 'Horas por semana',
+                'no_minimum' => 'Sin horas mínimas',
+                'no_minimum_helper' => 'Para becarios, autónomos y externos. Pueden registrar tiempo o no, y no se muestran horas sin registrar.',
                 'target' => 'Objetivo',
                 'add_work_week' => 'Añadir jornada',
                 'work_week_helper' => 'Las horas disponibles son la jornada semanal repartida de lunes a viernes, menos festivos y días libres.',

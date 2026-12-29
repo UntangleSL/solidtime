@@ -23,7 +23,8 @@ use Illuminate\Routing\Controller;
  * and the caller's days off this month (holidays not counted, D-14/A8). For pace (D-01, O-06) it also
  * carries the caller's available hours and working days, whole and up to yesterday, the hours logged on
  * projects without an assignment and the available hours not assigned to any project. The client derives
- * the remaining hours.
+ * the remaining hours. no_minimum says the caller has days without minimum hours this month: nothing is
+ * missing then, and available hours are null when it is the whole month (O-02).
  *
  * Any non-placeholder member of the organization; the member is always the caller's own membership
  * (PermissionStore), never an id from the request, so nobody can read someone else's rows. A placeholder
@@ -104,6 +105,7 @@ class MyAssignmentsController extends Controller
                 'projects' => $projects,
                 'days_off_count' => $this->availability->daysOffCount($organization, $memberId, $monthStart, $monthEnd),
                 'available_seconds' => $available,
+                'no_minimum' => $progress['no_minimum'],
                 'elapsed_seconds' => $progress['elapsed_seconds'],
                 'working_days' => $progress['working_days'],
                 'elapsed_working_days' => $progress['elapsed_working_days'],

@@ -42,8 +42,8 @@ use stdClass;
  * timezone) returns six months from `from`:
  * - people: everyone with at least one allocation on the project in any month, with this project's
  *   seconds for the window months (absent = none);
- * - candidates: every non-placeholder member with their available seconds (null without a working week)
- *   and the bare total allocated on other projects per month, never which projects (T-09-20);
+ * - candidates: every non-placeholder member with their available seconds (null without a working week),
+ *   whether the month has days without minimum hours and so no ceiling (O-02, O-03), and the bare total allocated on other projects per month, never which projects (T-09-20);
  * - planned: the project's planned seconds per month, stored or projected (PlannedHoursResolver), null
  *   without a plan. Reading materializes the contract's periods through today first, as the summary does.
  *
@@ -133,7 +133,9 @@ class ProjectAllocationsController extends Controller
         $candidateMembers = $members->filter(fn (Member $member): bool => $member->role !== Role::Placeholder->value);
         /** @var list<string> $candidateIds */
         $candidateIds = array_values($candidateMembers->map(fn (Member $member): string => $member->getKey())->all());
-        $available = $this->availability->monthsFor($organization, $candidateIds, $months);
+        $workWeeks = $this->availability->workWeeks($organization, $candidateIds);
+        $available = $this->availability->monthsFor($organization, $candidateIds, $months, $workWeeks);
+        $noMinimum = $this->availability->noMinimumMonths($organization, $candidateIds, $months, $workWeeks);
         $elsewhere = $this->totals->assignedByMemberMonth($organization->getKey(), $months, $candidateIds, $model->getKey());
 
         $candidates = [];
@@ -143,6 +145,7 @@ class ProjectAllocationsController extends Controller
             foreach ($months as $month) {
                 $byMonth[$month] = [
                     'available_seconds' => $available[$memberId][$month] ?? null,
+                    'no_minimum' => $noMinimum[$memberId][$month] ?? false,
                     'assigned_elsewhere_seconds' => $elsewhere[$memberId][$month] ?? 0,
                 ];
             }

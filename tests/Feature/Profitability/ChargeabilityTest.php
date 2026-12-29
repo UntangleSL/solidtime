@@ -91,7 +91,7 @@ class ChargeabilityTest extends TestCaseWithDatabase
         return $this->getJson(route('profitability.views.people', $parameters, false));
     }
 
-    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours, int $targetPercent): MemberWorkWeek
+    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours, ?int $targetPercent, bool $noMinimum = false): MemberWorkWeek
     {
         return MemberWorkWeek::query()->create([
             'organization_id' => $member->organization_id,
@@ -99,6 +99,7 @@ class ChargeabilityTest extends TestCaseWithDatabase
             'effective_from' => $effectiveFrom,
             'weekly_seconds' => $weeklyHours * self::HOUR,
             'chargeability_target_percent' => $targetPercent,
+            'no_minimum' => $noMinimum,
         ]);
     }
 
@@ -333,6 +334,7 @@ class ChargeabilityTest extends TestCaseWithDatabase
         $this->assertSame(10 * self::HOUR, $person['billable_seconds']);
         $this->assertNull($person['weekly_seconds']);
         $this->assertNull($person['available_seconds']);
+        $this->assertFalse($person['no_minimum']);
         $this->assertNull($person['chargeability']);
         $this->assertNull($person['target_percent']);
         $this->assertNull($person['gap_points']);
@@ -589,5 +591,79 @@ class ChargeabilityTest extends TestCaseWithDatabase
         $this->assertSame(0, $person['internal_seconds']);
         $this->assertSame(0, $person['absence_seconds']);
         $this->assertNull($person['available_seconds']);
+    }
+
+    public function test_people_without_minimum_have_no_chargeability_and_stay_out_of_the_team_figures(): void
+    {
+        // Arrange: the owner is ordinary; an intern has no minimum (20 h agreed, reference only) and an
+        // employee stops having one on Monday 16 November
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 75);
+        $client = Project::factory()->forOrganization($data->organization)->billable()->create();
+        $this->entries($data->member, $client, 10, 10, true);
+        $this->actAs($data->user);
+        $before = $this->getPeople($data->organization, 'this_month');
+        $intern = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->workWeek($intern, '2026-01-01', 20, 50, true);
+        $this->entries($intern, $client, 2, 5, true);
+        $mixed = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->workWeek($mixed, '2026-01-01', 40, 60);
+        $this->workWeek($mixed, '2026-11-16', 0, null, true);
+        $this->entries($mixed, $client, 3, 5, true);
+
+        // Act
+        $after = $this->getPeople($data->organization, 'this_month');
+        $lastMonth = $this->getPeople($data->organization, 'last_month');
+
+        // Assert
+        $after->assertOk();
+        foreach ([$intern, $mixed] as $member) {
+            $person = $this->personOf($after, $member->getKey());
+            $this->assertTrue($person['no_minimum']);
+            foreach (['weekly_seconds', 'chargeability', 'target_percent', 'gap_points', 'status'] as $key) {
+                $this->assertNull($person[$key], $key);
+            }
+        }
+        $this->assertNull($this->personOf($after, $intern->getKey())['available_seconds']);
+        // The ten weekdays before the change
+        $this->assertSame(80 * self::HOUR, $this->personOf($after, $mixed->getKey())['available_seconds']);
+        $this->assertSame(15 * self::HOUR, $this->personOf($after, $mixed->getKey())['billable_seconds']);
+        $this->assertFalse($this->personOf($after, $data->member->getKey())['no_minimum']);
+        foreach (['available_seconds', 'chargeability', 'target_percent'] as $key) {
+            $this->assertNotNull($before->json('meta.team.'.$key), $key);
+            $this->assertSame($before->json('meta.team.'.$key), $after->json('meta.team.'.$key), $key);
+        }
+        // Their billable hours still count in the total
+        $this->assertSame(125 * self::HOUR, $after->json('meta.team.billable_seconds'));
+        // October came before the change
+        $october = $this->personOf($lastMonth, $mixed->getKey());
+        $this->assertFalse($october['no_minimum']);
+        $this->assertSame(60, $october['target_percent']);
+    }
+
+    public function test_without_a_target_there_is_no_gap_and_the_team_target_ignores_the_person(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2026-01-01', 40, 75);
+        $employee = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->workWeek($employee, '2026-01-01', 40, null);
+        $client = Project::factory()->forOrganization($data->organization)->billable()->create();
+        $this->entries($employee, $client, 21, 4, true);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getPeople($data->organization, 'this_month');
+
+        // Assert: 84 of 168 h, with nothing to compare it to
+        $response->assertOk();
+        $person = $this->personOf($response, $employee->getKey());
+        $this->assertEqualsWithDelta(0.5, $person['chargeability'], 1e-9);
+        $this->assertNull($person['target_percent']);
+        $this->assertNull($person['gap_points']);
+        $this->assertNull($person['status']);
+        $this->assertFalse($person['no_minimum']);
+        $this->assertSame(336 * self::HOUR, $response->json('meta.team.available_seconds'));
+        $this->assertEqualsWithDelta(75, $response->json('meta.team.target_percent'), 1e-9);
     }
 }

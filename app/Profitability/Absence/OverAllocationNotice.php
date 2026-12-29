@@ -13,7 +13,8 @@ use InvalidArgumentException;
 /**
  * The months a person is over-allocated after their availability changed (D-04): a new day off or an
  * absence override never touches assignments; the write answers with the months, from the current month
- * on, where the hours assigned to the person across all projects now exceed their available hours.
+ * on, where the hours assigned to the person across all projects now exceed their available hours. A month
+ * with days without minimum hours has no ceiling and is never reported (O-02, O-03).
  *
  * Read-only: one grouped allocation sum and one AvailabilityService call for the months the range touches
  * (at most 13 for a range of up to 366 days). Hours only, never money.
@@ -52,10 +53,15 @@ class OverAllocationNotice
         if ($assigned === []) {
             return [];
         }
-        $available = $this->availability->monthsFor($organization, [$memberId], $months)[$memberId] ?? [];
+        $workWeeks = $this->availability->workWeeks($organization, [$memberId]);
+        $available = $this->availability->monthsFor($organization, [$memberId], $months, $workWeeks)[$memberId] ?? [];
+        $noMinimum = $this->availability->noMinimumMonths($organization, [$memberId], $months, $workWeeks)[$memberId] ?? [];
 
         $result = [];
         foreach ($months as $month) {
+            if ($noMinimum[$month] ?? false) {
+                continue;
+            }
             $assignedSeconds = $assigned[$month] ?? 0;
             // No working week in force that month means nothing is available (D-12)
             $availableSeconds = $available[$month] ?? 0;

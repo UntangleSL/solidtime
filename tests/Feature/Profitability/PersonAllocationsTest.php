@@ -314,8 +314,8 @@ class PersonAllocationsTest extends TestCaseWithDatabase
         $read->assertJsonPath('data.projects.1.months', ['2027-04-01' => 10 * self::HOUR]);
 
         $this->assertSame(self::WINDOW, array_keys((array) $read->json('data.months')));
-        $read->assertJsonPath('data.months.2027-03-01', ['available_seconds' => self::MARCH_40H, 'assigned_seconds' => 20 * self::HOUR]);
-        $read->assertJsonPath('data.months.2027-04-01', ['available_seconds' => self::APRIL_40H, 'assigned_seconds' => 10 * self::HOUR]);
+        $read->assertJsonPath('data.months.2027-03-01', ['available_seconds' => self::MARCH_40H, 'no_minimum' => false, 'assigned_seconds' => 20 * self::HOUR]);
+        $read->assertJsonPath('data.months.2027-04-01', ['available_seconds' => self::APRIL_40H, 'no_minimum' => false, 'assigned_seconds' => 10 * self::HOUR]);
         $read->assertJsonPath('data.months.2027-05-01.assigned_seconds', 0);
 
         $read->assertJsonPath('data.other_months', []);
@@ -905,6 +905,9 @@ class PersonAllocationsTest extends TestCaseWithDatabase
         $save = $this->putPerson($data->organization, $freelancer, [$this->cell($project, '2027-03-01', 60)]);
         $saveMixed = $this->putPerson($data->organization, $mixed, [$this->cell($project, '2027-03-01', 200)]);
         $refused = $this->putPerson($data->organization, $unset, [$this->cell($project, '2027-03-01', 60)]);
+        $readFreelancer = $this->getPerson($data->organization, $freelancer->getKey());
+        $readMixed = $this->getPerson($data->organization, $mixed->getKey());
+        $readUnset = $this->getPerson($data->organization, $unset->getKey());
 
         // Assert
         $save->assertNoContent();
@@ -913,5 +916,8 @@ class PersonAllocationsTest extends TestCaseWithDatabase
         $this->assertSame(60 * self::HOUR, $this->seconds($project, $freelancer, '2027-03-01'));
         $this->assertSame(200 * self::HOUR, $this->seconds($project, $mixed, '2027-03-01'));
         $this->assertNull($this->seconds($project, $unset, '2027-03-01'));
+        $readFreelancer->assertJsonPath('data.months.2027-03-01', ['available_seconds' => null, 'no_minimum' => true, 'assigned_seconds' => 60 * self::HOUR]);
+        $readMixed->assertJsonPath('data.months.2027-03-01', ['available_seconds' => 80 * self::HOUR, 'no_minimum' => true, 'assigned_seconds' => 200 * self::HOUR]);
+        $readUnset->assertJsonPath('data.months.2027-03-01', ['available_seconds' => null, 'no_minimum' => false, 'assigned_seconds' => 0]);
     }
 }

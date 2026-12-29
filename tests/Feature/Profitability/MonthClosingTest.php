@@ -344,6 +344,7 @@ class MonthClosingTest extends TestCaseWithDatabase
                 'closes_on' => '2027-03-07',
                 'review_ends_on' => '2027-03-30',
                 'available_seconds' => 160 * self::HOUR,
+                'no_minimum' => false,
                 'logged_seconds' => 0,
                 'missing_seconds' => 160 * self::HOUR,
             ],
@@ -353,6 +354,7 @@ class MonthClosingTest extends TestCaseWithDatabase
                 'closes_on' => '2027-02-07',
                 'review_ends_on' => '2027-03-02',
                 'available_seconds' => 168 * self::HOUR,
+                'no_minimum' => false,
                 'logged_seconds' => 8 * self::HOUR,
                 'missing_seconds' => 160 * self::HOUR,
             ],
@@ -363,6 +365,7 @@ class MonthClosingTest extends TestCaseWithDatabase
             'closes_on' => '2027-04-07',
             'review_ends_on' => '2027-04-30',
             'available_seconds' => 184 * self::HOUR,
+            'no_minimum' => false,
             'logged_seconds' => 0,
             'missing_seconds' => 184 * self::HOUR,
         ], $response->json('data.current'));
@@ -428,6 +431,7 @@ class MonthClosingTest extends TestCaseWithDatabase
         $detail->assertOk()->assertJsonPath('data.logged_seconds', 8 * self::HOUR);
         $this->assertNull($detail->json('data.available_seconds'));
         $this->assertNull($detail->json('data.missing_seconds'));
+        $detail->assertJsonPath('data.no_minimum', false);
         $current->assertOk()->assertJsonPath('data.working_days_left', 0);
     }
 
@@ -483,6 +487,46 @@ class MonthClosingTest extends TestCaseWithDatabase
         $this->close($data->organization, '2027-01')->assertNoContent();
 
         // Assert
+        $this->assertDatabaseCount(TimeEntry::class, 1);
+    }
+
+    public function test_a_month_without_minimum_hours_has_nothing_missing_and_closes_like_any_other(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->closingSettings($data->organization);
+        $this->workWeek($data->member, '2027-01-01', 0)->update(['no_minimum' => true, 'chargeability_target_percent' => null]);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->workEntry($data->member, $project, '2027-01-04 08:00:00', 8 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $list = $this->listMonths($data->organization);
+        $detail = $this->showMonth($data->organization, '2027-01');
+
+        // Assert: the same dates as everybody
+        $list->assertOk();
+        $this->assertSame([[
+            'month' => '2027-01-01',
+            'state' => 'open',
+            'closes_on' => '2027-02-07',
+            'review_ends_on' => '2027-03-02',
+            'available_seconds' => null,
+            'no_minimum' => true,
+            'logged_seconds' => 8 * self::HOUR,
+            'missing_seconds' => null,
+        ]], $list->json('data.ended'));
+        $this->assertTrue($list->json('data.current.no_minimum'));
+        $detail->assertOk()->assertJsonPath('data.no_minimum', true);
+        $this->assertNull($detail->json('data.missing_seconds'));
+
+        // Act + Assert: after the deadline January is locked and time is refused
+        Carbon::setTestNow('2027-02-08 10:00:00');
+        $this->actAs($data->user);
+        $this->showMonth($data->organization, '2027-01')->assertOk()->assertJsonPath('data.state', 'review');
+        $this->storeJanuaryEntry($data)
+            ->assertStatus(400)
+            ->assertJsonPath('key', 'time_entry_month_closed');
         $this->assertDatabaseCount(TimeEntry::class, 1);
     }
 }

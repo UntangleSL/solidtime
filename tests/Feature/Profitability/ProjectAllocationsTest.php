@@ -542,11 +542,12 @@ class ProjectAllocationsTest extends TestCaseWithDatabase
         $this->assertSame(50 * self::HOUR, $candidate['months']['2027-03-01']['assigned_elsewhere_seconds']);
         $this->assertSame(0, $candidate['months']['2027-04-01']['assigned_elsewhere_seconds']);
         $this->assertSame(5 * self::HOUR, $candidate['months']['2027-05-01']['assigned_elsewhere_seconds']);
-        $this->assertSame(['available_seconds', 'assigned_elsewhere_seconds'], array_keys($candidate['months']['2027-03-01']));
+        $this->assertSame(['available_seconds', 'no_minimum', 'assigned_elsewhere_seconds'], array_keys($candidate['months']['2027-03-01']));
         // The owner has no working week: no availability to show
         $owner = collect($read->json('data.candidates'))->firstWhere('member_id', $data->ownerMember->getKey());
         $this->assertIsArray($owner);
         $this->assertNull($owner['months']['2027-03-01']['available_seconds']);
+        $this->assertFalse($owner['months']['2027-03-01']['no_minimum']);
         // Nothing names the other projects
         $read->assertJsonPath('data.people', []);
         $content = (string) $read->getContent();
@@ -691,6 +692,7 @@ class ProjectAllocationsTest extends TestCaseWithDatabase
         ]);
         $refusedUnset = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($unset, '2027-03-01', 60)]);
         $refusedZero = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($zeroWeek, '2027-03-01', 60)]);
+        $read = $this->getAllocations($data->organization, $project->getKey());
 
         // Assert
         $save->assertNoContent();
@@ -700,6 +702,11 @@ class ProjectAllocationsTest extends TestCaseWithDatabase
         $refusedZero->assertStatus(422);
         $this->assertNull($this->seconds($project, $unset, '2027-03-01'));
         $this->assertNull($this->seconds($project, $zeroWeek, '2027-03-01'));
+        $marchOf = static fn (Member $member): mixed => collect($read->json('data.candidates'))->firstWhere('member_id', $member->getKey())['months']['2027-03-01'] ?? null;
+        $this->assertSame(['available_seconds' => null, 'no_minimum' => true, 'assigned_elsewhere_seconds' => 300 * self::HOUR], $marchOf($freelancer));
+        $this->assertSame(['available_seconds' => 80 * self::HOUR, 'no_minimum' => true, 'assigned_elsewhere_seconds' => 0], $marchOf($mixed));
+        $this->assertSame(['available_seconds' => null, 'no_minimum' => false, 'assigned_elsewhere_seconds' => 0], $marchOf($unset));
+        $this->assertSame(['available_seconds' => 0, 'no_minimum' => false, 'assigned_elsewhere_seconds' => 0], $marchOf($zeroWeek));
     }
 
     public function test_the_ceiling_stays_in_the_months_before_the_change(): void

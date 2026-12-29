@@ -123,6 +123,21 @@ class OccupancyViewTest extends TestCaseWithDatabase
         ]);
     }
 
+    /**
+     * No minimum hours from a date on (O-01).
+     */
+    private function noMinimum(Member $member, string $effectiveFrom): MemberWorkWeek
+    {
+        return MemberWorkWeek::query()->create([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'effective_from' => $effectiveFrom,
+            'weekly_seconds' => 0,
+            'chargeability_target_percent' => null,
+            'no_minimum' => true,
+        ]);
+    }
+
     private function allocate(Member $member, Project $project, string $month, int $hours): ProjectAllocation
     {
         $allocation = new ProjectAllocation([
@@ -313,6 +328,7 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $this->assertSame([
             'month' => '2027-03-01',
             'available_seconds' => 176 * self::HOUR,
+            'no_minimum' => false,
             'assigned_seconds' => 80 * self::HOUR,
             'logged_seconds' => 10 * self::HOUR,
             'missing_seconds' => null,
@@ -529,6 +545,7 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $response->assertOk();
         $march = $this->monthOf($response, $noWeek->getKey(), '2027-03-01');
         $this->assertNull($march['available_seconds']);
+        $this->assertFalse($march['no_minimum']);
         $this->assertSame(10 * self::HOUR, $march['assigned_seconds']);
         $this->assertNull($this->monthOf($response, $startsInMay->getKey(), '2027-03-01')['available_seconds']);
         $this->assertNull($this->monthOf($response, $startsInMay->getKey(), '2027-04-01')['available_seconds']);
@@ -845,5 +862,72 @@ class OccupancyViewTest extends TestCaseWithDatabase
         $response->assertOk();
         $this->assertCount(12, $response->json('data'));
         $this->assertSame($withThree, $withTwelve);
+    }
+
+    public function test_a_person_without_minimum_has_nothing_missing_and_leaves_the_team_figures_alone(): void
+    {
+        // Arrange: February 2027 is ended and locked, with 160 h for the owner
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->closeFrom($data->organization, '2027-02-01');
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->allocate($data->member, $project, '2027-02-01', 100);
+        $this->entry($data->member, $project, '2027-02-01 08:00:00', 90 * self::HOUR);
+        $this->actAs($data->user);
+        $before = $this->getOccupancy($data->organization, '2027-02', 1);
+        $freelancer = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $this->noMinimum($freelancer, '2027-01-01');
+        $this->allocate($freelancer, $project, '2027-02-01', 60);
+
+        // Act
+        $after = $this->getOccupancy($data->organization, '2027-02', 1);
+
+        // Assert
+        $after->assertOk();
+        $this->assertSame([
+            'month' => '2027-02-01',
+            'available_seconds' => null,
+            'no_minimum' => true,
+            'assigned_seconds' => 60 * self::HOUR,
+            'logged_seconds' => 0,
+            'missing_seconds' => null,
+        ], $this->monthOf($after, $freelancer->getKey(), '2027-02-01'));
+        $this->assertSame(70 * self::HOUR, $before->json('meta.team.0.missing_seconds'));
+        foreach (['available_seconds', 'assigned_seconds', 'free_seconds', 'missing_seconds'] as $key) {
+            $this->assertSame($before->json('meta.team.0.'.$key), $after->json('meta.team.0.'.$key), $key);
+        }
+        $this->assertSame(160 * self::HOUR, $after->json('meta.team.0.total_assigned_seconds'));
+        $this->assertSame($before->json('meta.kpi.available_seconds'), $after->json('meta.kpi.available_seconds'));
+        $this->assertSame($before->json('meta.kpi.free_seconds'), $after->json('meta.kpi.free_seconds'));
+        $this->assertSame(0, $after->json('meta.kpi.over_count'));
+    }
+
+    public function test_a_month_where_the_rule_changes_counts_its_ordinary_days_and_is_never_over(): void
+    {
+        // Arrange: no minimum from Monday 15 February 2027, so ten ordinary weekdays, 80 h
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->workWeek($data->member, '2027-01-01', 40);
+        $this->noMinimum($data->member, '2027-02-15');
+        $this->closeFrom($data->organization, '2027-02-01');
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->allocate($data->member, $project, '2027-02-01', 200);
+        $this->entry($data->member, $project, '2027-02-01 08:00:00', 50 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getOccupancy($data->organization, '2027-02', 1);
+
+        // Assert
+        $response->assertOk();
+        $this->assertSame([
+            'month' => '2027-02-01',
+            'available_seconds' => 80 * self::HOUR,
+            'no_minimum' => true,
+            'assigned_seconds' => 200 * self::HOUR,
+            'logged_seconds' => 50 * self::HOUR,
+            'missing_seconds' => 30 * self::HOUR,
+        ], $this->monthOf($response, $data->member->getKey(), '2027-02-01'));
+        $response->assertJsonPath('meta.kpi.over_count', 0);
+        $response->assertJsonPath('meta.kpi.free_seconds', 0);
     }
 }

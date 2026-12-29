@@ -32,7 +32,7 @@ use InvalidArgumentException;
  *
  * Months and days are strings YYYY-MM-DD in the module's timezone, a month being its first day.
  *
- * @phpstan-type PersonRow array{member_id: string, name: string, is_placeholder: bool, assigned_seconds: int|null, logged_seconds: int, closed: bool, available_seconds: int|null, elapsed_seconds: int|null}
+ * @phpstan-type PersonRow array{member_id: string, name: string, is_placeholder: bool, assigned_seconds: int|null, logged_seconds: int, closed: bool, available_seconds: int|null, no_minimum: bool, elapsed_seconds: int|null}
  * @phpstan-type MoveRow array{member_id: string, name: string, direction: 'in'|'out', project_name: string|null, hidden: bool, seconds: int, date: string}
  */
 class ProjectMonthReviewService
@@ -137,9 +137,12 @@ class ProjectMonthReviewService
                 ->all()
             : [];
         // Pace only makes sense while the month runs
-        $progress = $month === self::currentMonth($today)
+        $isCurrentMonth = $month === self::currentMonth($today);
+        $progress = $isCurrentMonth
             ? $this->availability->monthProgress($organization, $memberIds, self::date($today))
             : [];
+        // The progress of the current month already carries the flag
+        $noMinimum = $isCurrentMonth ? [] : $this->availability->noMinimumMonths($organization, $memberIds, [$month]);
 
         $people = [];
         foreach ($members as $member) {
@@ -152,6 +155,7 @@ class ProjectMonthReviewService
                 'logged_seconds' => $logged[$memberId] ?? 0,
                 'closed' => in_array($memberId, $closed, true),
                 'available_seconds' => $progress[$memberId]['available_seconds'] ?? null,
+                'no_minimum' => $progress[$memberId]['no_minimum'] ?? $noMinimum[$memberId][$month] ?? false,
                 'elapsed_seconds' => $progress[$memberId]['elapsed_seconds'] ?? null,
             ];
         }

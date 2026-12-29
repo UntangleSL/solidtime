@@ -164,7 +164,7 @@ class MyAssignmentsTest extends TestCaseWithDatabase
         return $calendar;
     }
 
-    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours): void
+    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours, bool $noMinimum = false): void
     {
         $workWeek = new MemberWorkWeek;
         $workWeek->forceFill([
@@ -172,7 +172,8 @@ class MyAssignmentsTest extends TestCaseWithDatabase
             'member_id' => $member->getKey(),
             'effective_from' => $effectiveFrom,
             'weekly_seconds' => $weeklyHours * self::HOUR,
-            'chargeability_target_percent' => 80,
+            'chargeability_target_percent' => $noMinimum ? null : 80,
+            'no_minimum' => $noMinimum,
         ]);
         $workWeek->save();
     }
@@ -257,6 +258,7 @@ class MyAssignmentsTest extends TestCaseWithDatabase
                 ],
                 'days_off_count' => 0,
                 'available_seconds' => 184 * self::HOUR,
+                'no_minimum' => false,
                 'elapsed_seconds' => 56 * self::HOUR,
                 'working_days' => 23,
                 'elapsed_working_days' => 7,
@@ -614,10 +616,37 @@ class MyAssignmentsTest extends TestCaseWithDatabase
         // Assert: unknown, never zero
         $this->assertFigures($response, [
             'available_seconds' => null,
+            'no_minimum' => false,
             'elapsed_seconds' => null,
             'working_days' => 0,
             'elapsed_working_days' => 0,
             'unassigned_seconds' => null,
         ]);
+    }
+
+    public function test_without_minimum_hours_the_assigned_and_logged_hours_are_still_shown(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->workWeek($data->member, '2027-01-01', 20, true);
+        $website = $this->project($data->organization, 'Website');
+        $this->allocate($data->member, $website, '2027-03-01', 20);
+        $this->entry($data->member, $website, '2027-03-01 08:00:00', 3 * self::HOUR);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->getMine($data->organization);
+
+        // Assert
+        $this->assertFigures($response, [
+            'available_seconds' => null,
+            'no_minimum' => true,
+            'elapsed_seconds' => null,
+            'working_days' => 0,
+            'elapsed_working_days' => 0,
+            'unassigned_seconds' => null,
+        ]);
+        $response->assertJsonPath('data.projects.0.assigned_seconds', 20 * self::HOUR);
+        $response->assertJsonPath('data.projects.0.logged_seconds', 3 * self::HOUR);
     }
 }

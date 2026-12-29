@@ -21,13 +21,16 @@ use InvalidArgumentException;
  * (LoggedHoursQuery: work time on projects, absence projects excluded, D-14/A7).
  *
  * - available_seconds is null for a month without a working week in force (D-12).
+ * - no_minimum is true for a month with days without minimum hours (O-02, O-03): the whole month without
+ *   them has no available, free or missing hours either; a mixed month keeps those of its ordinary days.
  * - logged_seconds is null for months after the current month in the profitability timezone (the view
  *   omits the line instead of showing "Logged 0 h").
  * - Listed: every non-placeholder member, plus placeholders with an allocation or logged time in the
  *   window; sorted by lower-cased name, then id.
  * - KPI of the first month: available = sum of the known available hours; assigned = sum; free = sum,
  *   over people with a working week, of max(available - assigned, 0), so an over-allocated person never
- *   hides another person's free hours; over_count = people with a working week assigned above available.
+ *   hides another person's free hours; over_count = people with a working week assigned above available,
+ *   never in a month with days without minimum hours.
  * - missing_seconds (D-06, UI-D32) is set only for ended months the locks apply to and never for a
  *   placeholder; null otherwise and without a working week.
  * - month_states is the calendar's state per month (null without a lock), whatever any person closed.
@@ -52,7 +55,7 @@ class OccupancyService
     /**
      * @param  non-empty-list<string>  $months  first days of the window's months (Y-m-01), oldest first
      * @return array{
-     *     people: list<array{member_id: string, name: string, is_placeholder: bool, months: list<array{month: string, available_seconds: int|null, assigned_seconds: int, logged_seconds: int|null, missing_seconds: int|null}>}>,
+     *     people: list<array{member_id: string, name: string, is_placeholder: bool, months: list<array{month: string, available_seconds: int|null, no_minimum: bool, assigned_seconds: int, logged_seconds: int|null, missing_seconds: int|null}>}>,
      *     kpi: array{available_seconds: int, assigned_seconds: int, free_seconds: int, over_count: int},
      *     month_states: array<string, string|null>,
      *     team: list<array{month: string, available_seconds: int, assigned_seconds: int, free_seconds: int, missing_seconds: int|null, total_assigned_seconds: int, total_logged_seconds: int|null}>
@@ -73,7 +76,9 @@ class OccupancyService
         /** @var list<string> $memberIds */
         $memberIds = $members->map(fn (Member $member): string => $member->getKey())->values()->all();
 
-        $available = $this->availability->monthsFor($organization, $memberIds, $months);
+        $workWeeks = $this->availability->workWeeks($organization, $memberIds);
+        $available = $this->availability->monthsFor($organization, $memberIds, $months, $workWeeks);
+        $noMinimum = $this->availability->noMinimumMonths($organization, $memberIds, $months, $workWeeks);
         $assigned = $this->allocationTotals->assignedByMemberMonth($organization->getKey(), $months);
         $logged = $this->logged->byMemberMonth(
             $organization->getKey(),
@@ -112,6 +117,7 @@ class OccupancyService
                 $rows[] = [
                     'month' => $month,
                     'available_seconds' => $availableSeconds,
+                    'no_minimum' => $noMinimum[$memberId][$month] ?? false,
                     'assigned_seconds' => $assignedSeconds,
                     'logged_seconds' => $loggedSeconds,
                     'missing_seconds' => $missingSeconds,
@@ -143,7 +149,7 @@ class OccupancyService
     /**
      * The KPI strip of the first month of the window.
      *
-     * @param  list<array{member_id: string, name: string, is_placeholder: bool, months: list<array{month: string, available_seconds: int|null, assigned_seconds: int, logged_seconds: int|null, missing_seconds: int|null}>}>  $people
+     * @param  list<array{member_id: string, name: string, is_placeholder: bool, months: list<array{month: string, available_seconds: int|null, no_minimum: bool, assigned_seconds: int, logged_seconds: int|null, missing_seconds: int|null}>}>  $people
      * @return array{available_seconds: int, assigned_seconds: int, free_seconds: int, over_count: int}
      */
     private function kpi(array $people): array
@@ -163,7 +169,7 @@ class OccupancyService
             }
             $available += $first['available_seconds'];
             $free += max($first['available_seconds'] - $first['assigned_seconds'], 0);
-            if ($first['assigned_seconds'] > $first['available_seconds']) {
+            if (! $first['no_minimum'] && $first['assigned_seconds'] > $first['available_seconds']) {
                 $over++;
             }
         }
@@ -179,7 +185,7 @@ class OccupancyService
     /**
      * The Team row (UI-D39), one entry per month of the window. Each person's months are in window order.
      *
-     * @param  list<array{member_id: string, name: string, is_placeholder: bool, months: list<array{month: string, available_seconds: int|null, assigned_seconds: int, logged_seconds: int|null, missing_seconds: int|null}>}>  $people
+     * @param  list<array{member_id: string, name: string, is_placeholder: bool, months: list<array{month: string, available_seconds: int|null, no_minimum: bool, assigned_seconds: int, logged_seconds: int|null, missing_seconds: int|null}>}>  $people
      * @param  non-empty-list<string>  $months
      * @return list<array{month: string, available_seconds: int, assigned_seconds: int, free_seconds: int, missing_seconds: int|null, total_assigned_seconds: int, total_logged_seconds: int|null}>
      */

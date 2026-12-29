@@ -26,6 +26,7 @@ return [
     ],
 
     'common' => [
+        'no_minimum' => 'No minimum hours',
         'hours_over' => ':n h over',
         'hours_left' => ':n h left',
         'hours_unused' => ':n h unused',
@@ -377,6 +378,7 @@ return [
 
     // Every member, shared through the workPlanning prop (dashboard card)
     'my_assignments' => [
+        'no_minimum' => 'No minimum hours',
         'title' => 'My assignments',
         'columns' => [
             'project' => 'Project',
@@ -437,6 +439,7 @@ return [
             'timer_running' => 'Your timer is running. Stop it to close the month.',
             'admin_note' => 'You are an Owner or Admin: closing marks your month as done, but you can still change its time.',
             'no_working_week' => 'You have no working week, so missing hours can\'t be calculated. Ask an Admin to set it.',
+            'no_minimum' => 'You have no minimum hours, so nothing is missing.',
             'consequence' => 'You can reopen it until :date. After that only the project of these hours can change, until :review_date.',
             'consequence_no_review' => 'You can reopen it until :date. After that it is final.',
             'keep_open' => 'Keep month open',
@@ -639,6 +642,8 @@ return [
                 'cost_helper' => 'Each cost applies from its date until the next one. Past months keep the cost that applied then.',
                 'work_week_legend' => 'Working week and chargeability target',
                 'hours_per_week' => 'Hours per week',
+                'no_minimum' => 'No minimum hours',
+                'no_minimum_helper' => 'For interns, freelancers and externals. They can log time or not, and nothing is shown as missing.',
                 'target' => 'Target',
                 'add_work_week' => 'Add working week',
                 'work_week_helper' => 'Available hours are the working week spread over Monday to Friday, minus holidays and days off.',

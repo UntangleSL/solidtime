@@ -39,8 +39,9 @@ use stdClass;
  *
  * GET ?from=YYYY-MM (missing, malformed or outside 2000-2100: the current month in the module's
  * timezone) returns six months from `from`:
- * - months: the person's available seconds (null without a working week, D-12) and their total assigned
- *   seconds on every project per month;
+ * - months: the person's available seconds (null without a working week, D-12), whether the month has days
+ *   without minimum hours and so no ceiling (O-02, O-03), and their total assigned seconds on every project
+ *   per month;
  * - projects: every project the caller can view (canViewProject) on which the person has hours in a window
  *   month or in any month from the current month on, with can_edit = canEditAllocations;
  * - other_months (DC-1, T-09-20): the hours on projects the caller cannot view, summed per window month,
@@ -135,12 +136,15 @@ class PersonAllocationsController extends Controller
         usort($projects, fn (array $a, array $b): int => [mb_strtolower($a['name']), $a['project_id']] <=> [mb_strtolower($b['name']), $b['project_id']]);
         ksort($other);
 
-        $available = $this->availability->monthsFor($organization, [$member->getKey()], $months);
+        $workWeeks = $this->availability->workWeeks($organization, [$member->getKey()]);
+        $available = $this->availability->monthsFor($organization, [$member->getKey()], $months, $workWeeks);
+        $noMinimum = $this->availability->noMinimumMonths($organization, [$member->getKey()], $months, $workWeeks);
         $assigned = $this->totals->assignedByMemberMonth($organization->getKey(), $months, [$member->getKey()]);
         $byMonth = [];
         foreach ($months as $month) {
             $byMonth[$month] = [
                 'available_seconds' => $available[$member->getKey()][$month] ?? null,
+                'no_minimum' => $noMinimum[$member->getKey()][$month] ?? false,
                 'assigned_seconds' => $assigned[$member->getKey()][$month] ?? 0,
             ];
         }

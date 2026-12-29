@@ -10,6 +10,7 @@ use App\Models\Organization;
 use App\Models\Project;
 use App\Profitability\Absence\AbsenceLoader;
 use App\Profitability\Absence\AbsenceResolver;
+use App\Profitability\Absence\OverAllocationNotice;
 use App\Profitability\Allocation\AllocationTotalsQuery;
 use App\Profitability\Enums\AbsenceOverrideKind;
 use App\Profitability\Models\CalendarHoliday;
@@ -31,6 +32,7 @@ use Tests\TestCaseWithDatabase;
 
 #[CoversClass(AvailabilityService::class)]
 #[CoversClass(AllocationTotalsQuery::class)]
+#[CoversClass(OverAllocationNotice::class)]
 #[UsesClass(AbsenceLoader::class)]
 #[UsesClass(AbsenceResolver::class)]
 #[UsesClass(AvailableHoursCalculator::class)]
@@ -435,6 +437,34 @@ class AvailabilityServiceTest extends TestCaseWithDatabase
         ];
         $this->assertSame($nothing + ['no_minimum' => true], $progress[$intern->getKey()]);
         $this->assertSame($nothing + ['no_minimum' => false], $progress[$unset->getKey()]);
+    }
+
+    public function test_over_allocation_is_never_reported_for_a_month_without_minimum(): void
+    {
+        // Arrange: 60 h planned in April for an intern, a person nobody set a working week for, and one who
+        // stops having a minimum on Thursday 15 April (10 weekdays before it, 40 h at 4 h a day)
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $intern = $this->employee($data->organization);
+        $this->workWeek($intern, '2027-01-01', 0, true);
+        $unset = $this->employee($data->organization);
+        $mixed = $this->employee($data->organization);
+        $this->workWeek($mixed, '2027-01-01', 20);
+        $this->workWeek($mixed, '2027-04-15', 0, true);
+        foreach ([$intern, $unset, $mixed] as $member) {
+            $this->allocate($project, $member, '2027-04-01', 60);
+        }
+
+        // Act
+        $notice = fn (Member $member): array => app(OverAllocationNotice::class)
+            ->forRange($data->organization, $member->getKey(), '2027-04-12', '2027-04-16', '2027-03-10');
+
+        // Assert
+        $this->assertSame([], $notice($intern));
+        $this->assertSame([], $notice($mixed));
+        $this->assertSame([
+            ['month' => '2027-04-01', 'assigned_seconds' => 60 * self::HOUR, 'available_seconds' => 0],
+        ], $notice($unset));
     }
 
     public function test_months_for_runs_a_fixed_number_of_queries_for_many_members(): void
