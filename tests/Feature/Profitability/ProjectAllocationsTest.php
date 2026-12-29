@@ -121,6 +121,23 @@ class ProjectAllocationsTest extends TestCaseWithDatabase
         $week->save();
     }
 
+    /**
+     * No minimum hours from a date on (O-01).
+     */
+    private function noMinimum(Member $member, string $effectiveFrom = '2026-01-01'): void
+    {
+        $week = new MemberWorkWeek;
+        $week->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'effective_from' => $effectiveFrom,
+            'weekly_seconds' => 0,
+            'chargeability_target_percent' => null,
+            'no_minimum' => true,
+        ]);
+        $week->save();
+    }
+
     private function placeholder(Organization $organization, string $name = 'Former Person'): Member
     {
         $user = User::factory()->placeholder()->create(['name' => $name]);
@@ -646,5 +663,82 @@ class ProjectAllocationsTest extends TestCaseWithDatabase
         $json = $read->json();
         $this->assertIsArray($json);
         $this->assertNoKeyMatches($json, '/(amount|cost|margin|revenue|cents)/i');
+    }
+
+    public function test_project_manager_plans_hours_without_a_ceiling_for_a_person_without_minimum(): void
+    {
+        // Arrange: a freelancer without minimum hours, somebody whose rule changes on Monday 15 March, a
+        // person nobody set a working week for and one with an ordinary week of 0 h
+        $data = $this->createUserWithRole(Role::Employee);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->assignProjectManager($project, $data->member);
+        $other = Project::factory()->forOrganization($data->organization)->create();
+        $freelancer = $this->employee($data->organization, 'Fran Freelancer');
+        $this->noMinimum($freelancer);
+        $this->allocation($other, $freelancer, '2027-03-01', 300);
+        $mixed = $this->employee($data->organization, 'Mia Mixed');
+        $this->workWeek($mixed);
+        $this->noMinimum($mixed, '2027-03-15');
+        $unset = $this->employee($data->organization, 'Uma Unset');
+        $zeroWeek = $this->employee($data->organization, 'Zoe Zero');
+        $this->workWeek($zeroWeek, '2026-01-01', 0);
+        $this->actAs($data->user);
+
+        // Act
+        $save = $this->putAllocations($data->organization, $project->getKey(), [
+            $this->cell($freelancer, '2027-03-01', 60),
+            $this->cell($mixed, '2027-03-01', 200),
+        ]);
+        $refusedUnset = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($unset, '2027-03-01', 60)]);
+        $refusedZero = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($zeroWeek, '2027-03-01', 60)]);
+
+        // Assert
+        $save->assertNoContent();
+        $this->assertSame(60 * self::HOUR, $this->seconds($project, $freelancer, '2027-03-01'));
+        $this->assertSame(200 * self::HOUR, $this->seconds($project, $mixed, '2027-03-01'));
+        $refusedUnset->assertStatus(422);
+        $refusedZero->assertStatus(422);
+        $this->assertNull($this->seconds($project, $unset, '2027-03-01'));
+        $this->assertNull($this->seconds($project, $zeroWeek, '2027-03-01'));
+    }
+
+    public function test_the_ceiling_stays_in_the_months_before_the_change(): void
+    {
+        // Arrange: no minimum from April on
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $person = $this->employee($data->organization);
+        $this->workWeek($person);
+        $this->noMinimum($person, '2027-04-01');
+        $this->actAs($data->user);
+
+        // Act
+        $march = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($person, '2027-03-01', 200)]);
+        $april = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($person, '2027-04-01', 200)]);
+
+        // Assert
+        $march->assertStatus(422);
+        $march->assertJsonValidationErrors(['cells.0.planned_seconds']);
+        $april->assertNoContent();
+        $this->assertNull($this->seconds($project, $person, '2027-03-01'));
+        $this->assertSame(200 * self::HOUR, $this->seconds($project, $person, '2027-04-01'));
+    }
+
+    public function test_former_member_without_minimum_cannot_be_given_hours(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $former = $this->placeholder($data->organization);
+        $this->noMinimum($former);
+        $this->actAs($data->user);
+
+        // Act
+        $response = $this->putAllocations($data->organization, $project->getKey(), [$this->cell($former, '2027-03-01', 1)]);
+
+        // Assert
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors(['cells.0.planned_seconds']);
+        $this->assertNull($this->seconds($project, $former, '2027-03-01'));
     }
 }

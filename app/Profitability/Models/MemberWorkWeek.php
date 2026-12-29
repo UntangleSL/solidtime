@@ -16,6 +16,10 @@ use Illuminate\Support\Carbon;
  * dated row carries both values; it applies until the next row of the same member, so past months keep
  * the week and target that applied then.
  *
+ * A row with no_minimum says the person has no minimum hours from its date on (O-01): its weekly_seconds
+ * are a reference and never available hours. It is not the same as an ordinary week of 0 h, nor as having
+ * no row at all (O-05). A null target means nobody set one.
+ *
  * organization_id is set by code from the route organization, never from request input.
  *
  * Deliberately not audited and not in Filament: it is HR data that only Owner and Admin may read (D-12).
@@ -25,7 +29,8 @@ use Illuminate\Support\Carbon;
  * @property string $member_id
  * @property CarbonImmutable $effective_from
  * @property int $weekly_seconds
- * @property int $chargeability_target_percent
+ * @property int|null $chargeability_target_percent
+ * @property bool $no_minimum
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Member $member
@@ -47,6 +52,16 @@ class MemberWorkWeek extends Model
         'effective_from',
         'weekly_seconds',
         'chargeability_target_percent',
+        'no_minimum',
+    ];
+
+    /**
+     * The column default, so a row just created reads false and not null.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'no_minimum' => false,
     ];
 
     /**
@@ -58,6 +73,7 @@ class MemberWorkWeek extends Model
         'effective_from' => 'immutable_date',
         'weekly_seconds' => 'integer',
         'chargeability_target_percent' => 'integer',
+        'no_minimum' => 'boolean',
     ];
 
     /**

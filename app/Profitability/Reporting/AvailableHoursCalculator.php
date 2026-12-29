@@ -14,6 +14,10 @@ use Carbon\CarbonImmutable;
  * row contribute nothing; weekends and absent dates never count. The share is summed exactly and rounded
  * once. workingDays() counts the same days, leaving out those of a working week of 0 h.
  *
+ * Days under a row without minimum hours contribute nothing, whatever weekly seconds the row carries. When
+ * every weekday with a row in force is one of them the result is null, never 0 (O-02); a range that mixes
+ * both kinds counts its ordinary days (O-03). Absent dates play no part in that decision.
+ *
  * Holidays of the person's calendar and their marked days off arrive as absent dates from AbsenceResolver
  * and are skipped like weekends (D-07, D-08). Time logged on absence projects is no longer deducted.
  *
@@ -22,11 +26,11 @@ use Carbon\CarbonImmutable;
 final class AvailableHoursCalculator
 {
     /**
-     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int}>  $workWeeks  any order
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, no_minimum: bool}>  $workWeeks  any order
      * @param  CarbonImmutable  $from  first local date (inclusive)
      * @param  CarbonImmutable  $to  last local date (inclusive)
      * @param  array<string, true>  $absentDates  Y-m-d dates the person is absent (AbsenceResolver::absentDates)
-     * @return int|null null when no working week is in force on or before $to
+     * @return int|null null when no working week is in force on or before $to, or there is only no minimum
      */
     public static function availableSeconds(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to, array $absentDates = []): ?int
     {
@@ -47,11 +51,11 @@ final class AvailableHoursCalculator
      * The days of the range the person works: Monday to Friday, not absent, with a working week above 0 h
      * in force (D-01).
      *
-     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int}>  $workWeeks  any order
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, no_minimum: bool}>  $workWeeks  any order
      * @param  CarbonImmutable  $from  first local date (inclusive)
      * @param  CarbonImmutable  $to  last local date (inclusive)
      * @param  array<string, true>  $absentDates  Y-m-d dates the person is absent (AbsenceResolver::absentDates)
-     * @return int|null null when no working week is in force on or before $to
+     * @return int|null null when no working week is in force on or before $to, or there is only no minimum
      */
     public static function workingDays(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to, array $absentDates = []): ?int
     {
@@ -61,31 +65,66 @@ final class AvailableHoursCalculator
     }
 
     /**
-     * The one walk over the range: for every Monday to Friday that is not absent and has a working week in
-     * force, the weekly seconds of that week.
+     * Whether any calendar day of the range is under a row without minimum hours (O-03).
      *
-     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int}>  $workWeeks  any order
-     * @param  array<string, true>  $absentDates
-     * @return list<int>|null null when no working week is in force on or before $to
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, no_minimum: bool}>  $workWeeks  any order
+     * @param  CarbonImmutable  $from  first local date (inclusive)
+     * @param  CarbonImmutable  $to  last local date (inclusive)
      */
-    private static function weeklySecondsPerDay(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to, array $absentDates): ?array
+    public static function hasNoMinimum(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to): bool
     {
-        $toDate = $to->format('Y-m-d');
+        $fromDate = $from->format('Y-m-d');
+        $rows = self::rowsUntil($workWeeks, $to->format('Y-m-d'));
+        foreach ($rows as $index => $row) {
+            // In force until the day before the next row
+            $next = $rows[$index + 1]['date'] ?? null;
+            if ($row['no_minimum'] && ($next === null || $next > $fromDate)) {
+                return true;
+            }
+        }
 
-        /** @var list<array{date: string, weekly_seconds: int}> $rows */
+        return false;
+    }
+
+    /**
+     * The rows that start on or before a date, oldest first.
+     *
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, no_minimum: bool}>  $workWeeks  any order
+     * @return list<array{date: string, weekly_seconds: int, no_minimum: bool}>
+     */
+    private static function rowsUntil(array $workWeeks, string $toDate): array
+    {
         $rows = [];
         foreach ($workWeeks as $workWeek) {
             $date = $workWeek['effective_from']->format('Y-m-d');
             if ($date <= $toDate) {
-                $rows[] = ['date' => $date, 'weekly_seconds' => $workWeek['weekly_seconds']];
+                $rows[] = ['date' => $date, 'weekly_seconds' => $workWeek['weekly_seconds'], 'no_minimum' => $workWeek['no_minimum']];
             }
-        }
-        if ($rows === []) {
-            return null;
         }
         usort($rows, fn (array $a, array $b): int => $a['date'] <=> $b['date']);
 
+        return $rows;
+    }
+
+    /**
+     * The one walk over the range: for every Monday to Friday that is not absent and has an ordinary
+     * working week in force, the weekly seconds of that week.
+     *
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, no_minimum: bool}>  $workWeeks  any order
+     * @param  array<string, true>  $absentDates
+     * @return list<int>|null null when no working week is in force on or before $to, or there is only no minimum
+     */
+    private static function weeklySecondsPerDay(array $workWeeks, CarbonImmutable $from, CarbonImmutable $to, array $absentDates): ?array
+    {
+        $toDate = $to->format('Y-m-d');
+        $rows = self::rowsUntil($workWeeks, $toDate);
+        if ($rows === []) {
+            return null;
+        }
+
         $days = [];
+        $hasWeekday = false;
+        $hasOrdinaryWeekday = false;
         $index = -1;
         $count = count($rows);
         // Walk the dates as plain calendar days (no timezone arithmetic, DST cannot shift a day)
@@ -94,12 +133,22 @@ final class AvailableHoursCalculator
             while ($index + 1 < $count && $rows[$index + 1]['date'] <= $date) {
                 $index++;
             }
-            if ($index < 0 || $day->isWeekend() || isset($absentDates[$date])) {
+            if ($index < 0 || $day->isWeekend()) {
                 continue;
             }
-            $days[] = $rows[$index]['weekly_seconds'];
+            $hasWeekday = true;
+            if ($rows[$index]['no_minimum']) {
+                continue;
+            }
+            $hasOrdinaryWeekday = true;
+            if (! isset($absentDates[$date])) {
+                $days[] = $rows[$index]['weekly_seconds'];
+            }
         }
 
-        return $days;
+        // Without a weekday under any row, the row in force at the end decides
+        $onlyNoMinimum = $hasWeekday ? ! $hasOrdinaryWeekday : $rows[$count - 1]['no_minimum'];
+
+        return $onlyNoMinimum ? null : $days;
     }
 }

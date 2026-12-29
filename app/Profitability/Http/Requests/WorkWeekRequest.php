@@ -10,6 +10,9 @@ use Illuminate\Foundation\Http\FormRequest;
  * A new dated working week with its chargeability target for one member (D-13, CHRG-01). The member
  * comes from the route and is looked up inside the route organization; who may write it (Owner and
  * Admin) is the controller's scope check.
+ *
+ * With no_minimum the person has no minimum hours from that date on (O-01) and both figures may be left
+ * out; an ordinary working week needs both.
  */
 class WorkWeekRequest extends FormRequest
 {
@@ -25,9 +28,10 @@ class WorkWeekRequest extends FormRequest
     {
         return [
             'effective_from' => ['required', 'string', 'date_format:Y-m-d'],
+            'no_minimum' => ['sometimes', 'boolean'],
             // 0 to 168 hours a week, in seconds
-            'weekly_seconds' => ['required', 'integer', 'min:0', 'max:604800'],
-            'target_percent' => ['required', 'integer', 'min:0', 'max:100'],
+            'weekly_seconds' => ['required_unless:no_minimum,true', 'nullable', 'integer', 'min:0', 'max:604800'],
+            'target_percent' => ['required_unless:no_minimum,true', 'nullable', 'integer', 'min:0', 'max:100'],
         ];
     }
 
@@ -36,13 +40,26 @@ class WorkWeekRequest extends FormRequest
         return (string) $this->validated('effective_from');
     }
 
+    public function noMinimum(): bool
+    {
+        return $this->boolean('no_minimum');
+    }
+
+    /**
+     * 0 when left out, which only a row without minimum hours can do.
+     */
     public function weeklySeconds(): int
     {
         return (int) $this->validated('weekly_seconds');
     }
 
-    public function targetPercent(): int
+    /**
+     * Null when left out, which only a row without minimum hours can do.
+     */
+    public function targetPercent(): ?int
     {
-        return (int) $this->validated('target_percent');
+        $target = $this->validated('target_percent');
+
+        return $target === null ? null : (int) $target;
     }
 }

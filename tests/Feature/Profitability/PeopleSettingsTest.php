@@ -7,6 +7,7 @@ namespace Tests\Feature\Profitability;
 use App\Enums\Role;
 use App\Models\Member;
 use App\Models\Organization;
+use App\Models\Project;
 use App\Models\User;
 use App\Profitability\Access\AccessScope;
 use App\Profitability\Access\ProfitabilityAccess;
@@ -15,6 +16,7 @@ use App\Profitability\Http\Requests\CostRateRequest;
 use App\Profitability\Http\Requests\WorkWeekRequest;
 use App\Profitability\Models\MemberCostRate;
 use App\Profitability\Models\MemberWorkWeek;
+use App\Profitability\Models\ProjectManager;
 use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\ConsumptionQuery;
 use Illuminate\Support\Carbon;
@@ -28,6 +30,7 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(WorkWeekRequest::class)]
 #[UsesClass(MemberCostRate::class)]
 #[UsesClass(MemberWorkWeek::class)]
+#[UsesClass(ProjectManager::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(ConsumptionQuery::class)]
@@ -377,12 +380,13 @@ class PeopleSettingsTest extends TestCaseWithDatabase
         $row = $this->rowOf($rows, $employee->getKey());
         $this->assertSame(144000, $row['weekly_seconds']);
         $this->assertSame(75, $row['target_percent']);
+        $this->assertFalse($row['no_minimum']);
         $this->assertSame(3000, $row['hourly_cost_cents']);
         // The latest date of the two values in force
         $this->assertSame('2026-11-01', $row['since']);
         $this->assertSame([
-            ['id' => $week->getKey(), 'effective_from' => '2026-11-01', 'weekly_seconds' => 144000, 'target_percent' => 75],
-            ['id' => $older->getKey(), 'effective_from' => '2026-01-01', 'weekly_seconds' => 144000, 'target_percent' => 80],
+            ['id' => $week->getKey(), 'effective_from' => '2026-11-01', 'weekly_seconds' => 144000, 'target_percent' => 75, 'no_minimum' => false],
+            ['id' => $older->getKey(), 'effective_from' => '2026-01-01', 'weekly_seconds' => 144000, 'target_percent' => 80, 'no_minimum' => false],
         ], $row['work_weeks']);
     }
 
@@ -511,5 +515,116 @@ class PeopleSettingsTest extends TestCaseWithDatabase
         $this->assertSame(0, MemberWorkWeek::query()->where('member_id', '=', $employee->getKey())->count());
         $this->assertNotNull($kept->fresh());
         $this->assertNotNull($keptWeek->fresh());
+    }
+
+    public function test_admin_marks_a_person_as_no_minimum_hours(): void
+    {
+        // Arrange: today is 18 November 2026
+        $data = $this->createUserWithRole(Role::Admin);
+        $intern = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $future = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $older = $this->workWeek($intern, '2026-01-01', 144000, 80);
+        $this->workWeek($future, '2026-01-01', 0, 0);
+        $this->actAs($data->user);
+
+        // Act
+        $store = $this->postWorkWeek($data->organization, $intern->getKey(), [
+            'effective_from' => '2026-11-01',
+            'no_minimum' => true,
+        ]);
+        $later = $this->postWorkWeek($data->organization, $future->getKey(), [
+            'effective_from' => '2026-12-01',
+            'no_minimum' => true,
+            'weekly_seconds' => 72000,
+            'target_percent' => null,
+        ]);
+        $list = $this->getPeople($data->organization);
+
+        // Assert
+        $store->assertCreated();
+        $store->assertJsonPath('data.weekly_seconds', 0);
+        $store->assertJsonPath('data.target_percent', null);
+        $store->assertJsonPath('data.no_minimum', true);
+        $week = MemberWorkWeek::query()
+            ->where('member_id', '=', $intern->getKey())
+            ->where('effective_from', '=', '2026-11-01')
+            ->sole();
+        $this->assertTrue($week->no_minimum);
+        $this->assertSame(0, $week->weekly_seconds);
+        $this->assertNull($week->chargeability_target_percent);
+        // Agreed hours are stored and returned as a reference
+        $later->assertCreated();
+        $later->assertJsonPath('data.weekly_seconds', 72000);
+        $later->assertJsonPath('data.no_minimum', true);
+
+        /** @var array<int, array<string, mixed>> $rows */
+        $rows = $list->json('data');
+        $row = $this->rowOf($rows, $intern->getKey());
+        $this->assertTrue($row['no_minimum']);
+        $this->assertNull($row['target_percent']);
+        $this->assertSame([
+            ['id' => $week->getKey(), 'effective_from' => '2026-11-01', 'weekly_seconds' => 0, 'target_percent' => null, 'no_minimum' => true],
+            ['id' => $older->getKey(), 'effective_from' => '2026-01-01', 'weekly_seconds' => 144000, 'target_percent' => 80, 'no_minimum' => false],
+        ], $row['work_weeks']);
+        // The row in force today decides: the change of December has not started, and 0 h is not no minimum
+        $futureRow = $this->rowOf($rows, $future->getKey());
+        $this->assertFalse($futureRow['no_minimum']);
+        $this->assertSame(0, $futureRow['weekly_seconds']);
+        // Nobody set anything for the admin
+        $this->assertFalse($this->rowOf($rows, $data->member->getKey())['no_minimum']);
+    }
+
+    public function test_an_ordinary_working_week_still_needs_hours_and_target(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $this->actAs($data->user);
+
+        // Act + Assert: absent and false are the same
+        foreach ([[], ['no_minimum' => false], ['no_minimum' => false, 'weekly_seconds' => null, 'target_percent' => null]] as $body) {
+            $response = $this->postWorkWeek($data->organization, $data->member->getKey(), ['effective_from' => '2026-11-01'] + $body);
+            $response->assertStatus(422);
+            $response->assertJsonValidationErrors(['weekly_seconds', 'target_percent']);
+        }
+        $outOfBounds = $this->postWorkWeek($data->organization, $data->member->getKey(), [
+            'effective_from' => '2026-11-01',
+            'no_minimum' => true,
+            'weekly_seconds' => 604801,
+            'target_percent' => 101,
+        ]);
+        $outOfBounds->assertStatus(422);
+        $outOfBounds->assertJsonValidationErrors(['weekly_seconds', 'target_percent']);
+        $notBoolean = $this->postWorkWeek($data->organization, $data->member->getKey(), [
+            'effective_from' => '2026-11-01',
+            'no_minimum' => 'sometimes',
+        ]);
+        $notBoolean->assertStatus(422);
+        $notBoolean->assertJsonValidationErrors(['no_minimum']);
+        $this->assertSame(0, MemberWorkWeek::query()->where('member_id', '=', $data->member->getKey())->count());
+    }
+
+    public function test_employee_and_project_manager_cannot_mark_no_minimum_hours(): void
+    {
+        foreach ([false, true] as $isProjectManager) {
+            // Arrange
+            $data = $this->createUserWithRole(Role::Employee);
+            if ($isProjectManager) {
+                $project = Project::factory()->forOrganization($data->organization)->create();
+                $assignment = new ProjectManager(['project_id' => $project->getKey(), 'member_id' => $data->member->getKey()]);
+                $assignment->organization_id = $data->organization->getKey();
+                $assignment->save();
+            }
+            $this->actAs($data->user);
+
+            // Act
+            $response = $this->postWorkWeek($data->organization, $data->member->getKey(), [
+                'effective_from' => '2026-11-01',
+                'no_minimum' => true,
+            ]);
+
+            // Assert
+            $response->assertNotFound();
+            $this->assertSame(0, MemberWorkWeek::query()->where('member_id', '=', $data->member->getKey())->count());
+        }
     }
 }

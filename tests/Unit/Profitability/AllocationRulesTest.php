@@ -52,6 +52,20 @@ class AllocationRulesTest extends TestCase
         $this->assertSame(['allowed' => $allowed, 'ceiling_seconds' => $ceiling], $decision);
     }
 
+    /**
+     * People without minimum hours (O-02, O-03) have no ceiling; without the mark nothing changes.
+     */
+    public function test_a_month_without_minimum_has_no_ceiling(): void
+    {
+        // Assert
+        $this->assertTrue(AllocationRules::decide(0, 200 * self::HOUR, null, 0, true)['allowed']);
+        $this->assertFalse(AllocationRules::decide(0, 200 * self::HOUR, null, 0)['allowed']);
+        // A mixed month: 80 h on its ordinary days
+        $this->assertTrue(AllocationRules::decide(0, 200 * self::HOUR, 80 * self::HOUR, 0, true)['allowed']);
+        $this->assertFalse(AllocationRules::decide(0, 200 * self::HOUR, 80 * self::HOUR, 0, false)['allowed']);
+        $this->assertTrue(AllocationRules::decide(10 * self::HOUR, 60 * self::HOUR, null, 300 * self::HOUR, true)['allowed']);
+    }
+
     public function test_ceiling(): void
     {
         // Assert

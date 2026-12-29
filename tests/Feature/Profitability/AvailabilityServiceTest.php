@@ -76,7 +76,7 @@ class AvailabilityServiceTest extends TestCaseWithDatabase
         return Member::factory()->forOrganization($organization)->role(Role::Employee)->create();
     }
 
-    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours): MemberWorkWeek
+    private function workWeek(Member $member, string $effectiveFrom, int $weeklyHours, bool $noMinimum = false): MemberWorkWeek
     {
         $week = new MemberWorkWeek;
         $week->forceFill([
@@ -84,7 +84,8 @@ class AvailabilityServiceTest extends TestCaseWithDatabase
             'member_id' => $member->getKey(),
             'effective_from' => $effectiveFrom,
             'weekly_seconds' => $weeklyHours * self::HOUR,
-            'chargeability_target_percent' => 75,
+            'chargeability_target_percent' => $noMinimum ? null : 75,
+            'no_minimum' => $noMinimum,
         ]);
         $week->save();
 
@@ -323,6 +324,117 @@ class AvailabilityServiceTest extends TestCaseWithDatabase
         // Assert: only this organization's rows count, the foreign working week too is not read
         $this->assertSame([$member->getKey() => ['2027-03-01' => 12 * self::HOUR]], $totals);
         $this->assertSame([$foreign->getKey() => ['2027-03-01' => null]], $months);
+    }
+
+    public function test_months_without_minimum_are_null_and_flagged(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $organization = $data->organization;
+        $ordinary = $this->employee($organization);
+        $this->workWeek($ordinary, '2027-01-01', 40);
+        $zeroWeek = $this->employee($organization);
+        $this->workWeek($zeroWeek, '2027-01-01', 0);
+        $unset = $this->employee($organization);
+        // Hours agreed with an intern never become available hours
+        $intern = $this->employee($organization);
+        $this->workWeek($intern, '2027-01-01', 20, true);
+        // Ordinary until Wednesday 14 April, no minimum from Thursday the 15th
+        $leaves = $this->employee($organization);
+        $this->workWeek($leaves, '2027-01-01', 40);
+        $this->workWeek($leaves, '2027-04-15', 0, true);
+        $this->addDayOff($leaves, '2027-04-14', '2027-04-14');
+        // No minimum until 14 April, an employee from the 15th
+        $joins = $this->employee($organization);
+        $this->workWeek($joins, '2027-01-01', 0, true);
+        $this->workWeek($joins, '2027-04-15', 40);
+        $memberIds = array_map(
+            static fn (Member $member): string => $member->getKey(),
+            [$ordinary, $zeroWeek, $unset, $intern, $leaves, $joins],
+        );
+
+        // Act
+        $available = $this->service()->monthsFor($organization, $memberIds, self::MONTHS);
+        $flags = $this->service()->noMinimumMonths($organization, $memberIds, self::MONTHS);
+
+        // Assert
+        $none = ['2027-03-01' => null, '2027-04-01' => null, '2027-05-01' => null];
+        $never = ['2027-03-01' => false, '2027-04-01' => false, '2027-05-01' => false];
+        $always = ['2027-03-01' => true, '2027-04-01' => true, '2027-05-01' => true];
+        $this->assertSame($never, $flags[$ordinary->getKey()]);
+        $this->assertSame(['2027-03-01' => 0, '2027-04-01' => 0, '2027-05-01' => 0], $available[$zeroWeek->getKey()]);
+        $this->assertSame($never, $flags[$zeroWeek->getKey()]);
+        $this->assertSame($none, $available[$unset->getKey()]);
+        $this->assertSame($never, $flags[$unset->getKey()]);
+        $this->assertSame($none, $available[$intern->getKey()]);
+        $this->assertSame($always, $flags[$intern->getKey()]);
+        // 1 to 14 April has 10 weekdays, one of them off
+        $this->assertSame(['2027-03-01' => 23 * 8 * self::HOUR, '2027-04-01' => 9 * 8 * self::HOUR, '2027-05-01' => null], $available[$leaves->getKey()]);
+        $this->assertSame(['2027-03-01' => false, '2027-04-01' => true, '2027-05-01' => true], $flags[$leaves->getKey()]);
+        // 15 to 30 April has 12 weekdays
+        $this->assertSame(['2027-03-01' => null, '2027-04-01' => 12 * 8 * self::HOUR, '2027-05-01' => 21 * 8 * self::HOUR], $available[$joins->getKey()]);
+        $this->assertSame(['2027-03-01' => true, '2027-04-01' => true, '2027-05-01' => false], $flags[$joins->getKey()]);
+    }
+
+    public function test_months_and_flags_share_one_reading_of_the_working_weeks(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $member = $this->employee($data->organization);
+        $this->workWeek($member, '2027-01-01', 0, true);
+        $memberIds = [$member->getKey()];
+
+        // Act
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $workWeeks = $this->service()->workWeeks($data->organization, $memberIds);
+        $available = $this->service()->monthsFor($data->organization, $memberIds, ['2027-03-01'], $workWeeks);
+        $flags = $this->service()->noMinimumMonths($data->organization, $memberIds, ['2027-03-01'], $workWeeks);
+        $queries = array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $query): bool => str_contains($query, 'member_work_weeks'));
+        DB::disableQueryLog();
+
+        // Assert
+        $this->assertCount(1, $queries);
+        $this->assertSame([$member->getKey() => ['2027-03-01' => null]], $available);
+        $this->assertSame([$member->getKey() => ['2027-03-01' => true]], $flags);
+    }
+
+    public function test_month_progress_counts_only_the_ordinary_days(): void
+    {
+        // Arrange: today is Wednesday 10 March 2027; one person has no minimum from Monday the 15th
+        $data = $this->createUserWithRole(Role::Owner);
+        $mixed = $this->employee($data->organization);
+        $this->workWeek($mixed, '2027-01-01', 40);
+        $this->workWeek($mixed, '2027-03-15', 0, true);
+        $intern = $this->employee($data->organization);
+        $this->workWeek($intern, '2027-01-01', 0, true);
+        $unset = $this->employee($data->organization);
+
+        // Act
+        $progress = $this->service()->monthProgress(
+            $data->organization,
+            [$mixed->getKey(), $intern->getKey(), $unset->getKey()],
+            CarbonImmutable::parse('2027-03-10'),
+        );
+
+        // Assert
+        $this->assertSame([
+            'available_seconds' => 80 * self::HOUR,
+            'elapsed_seconds' => 56 * self::HOUR,
+            'working_days' => 10,
+            'elapsed_working_days' => 7,
+            'working_days_left' => 2,
+            'no_minimum' => true,
+        ], $progress[$mixed->getKey()]);
+        $nothing = [
+            'available_seconds' => null,
+            'elapsed_seconds' => null,
+            'working_days' => 0,
+            'elapsed_working_days' => 0,
+            'working_days_left' => 0,
+        ];
+        $this->assertSame($nothing + ['no_minimum' => true], $progress[$intern->getKey()]);
+        $this->assertSame($nothing + ['no_minimum' => false], $progress[$unset->getKey()]);
     }
 
     public function test_months_for_runs_a_fixed_number_of_queries_for_many_members(): void

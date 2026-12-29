@@ -35,7 +35,8 @@ use Illuminate\Validation\ValidationException;
  * is the person's month total after the whole save minus the cell's new value (DC-2): stored rows of every
  * project, edited cells at their new value and removed projects at 0 from the current month on, so hours
  * can move between two projects of a full month in one save. A member without a working
- * week, and a placeholder, count as 0 available (D-12). Every failing cell is collected and one
+ * week, and a placeholder, count as 0 available (D-12). A month with days without minimum hours has no
+ * ceiling (O-02, O-03), except for a placeholder. Every failing cell is collected and one
  * ValidationException rolls the whole save back. planned_seconds 0 deletes the row (sparse table).
  *
  * History is read-only (D-14): a changed cell in a month before the current month (decided in the module's
@@ -117,9 +118,12 @@ class AllocationService
             $elsewhere = $knownIds === [] || $months === []
                 ? []
                 : $this->totals->assignedByMemberMonth($organization->getKey(), $months, $knownIds, $project->getKey());
+            $workWeeks = $workingIds === [] || $months === [] ? [] : $this->availability->workWeeks($organization, $workingIds);
             $available = $workingIds === [] || $months === []
                 ? []
-                : $this->availability->monthsFor($organization, $workingIds, $months);
+                : $this->availability->monthsFor($organization, $workingIds, $months, $workWeeks);
+            // Placeholders are not asked for: a former member never takes hours
+            $noMinimum = $this->availability->noMinimumMonths($organization, $workingIds, $months, $workWeeks);
 
             /** @var array<string, list<string>> $errors */
             $errors = [];
@@ -152,6 +156,7 @@ class AllocationService
                     $cell['planned_seconds'],
                     $availableSeconds,
                     $elsewhere[$cell['member_id']][$cell['month']] ?? 0,
+                    $noMinimum[$cell['member_id']][$cell['month']] ?? false,
                 );
                 if (! $decision['allowed']) {
                     $errors['cells.'.$index.'.planned_seconds'] = [self::overMessage($member, $cell['month'], $decision['ceiling_seconds'])];
@@ -235,9 +240,11 @@ class AllocationService
                     });
             }
             $isPlaceholder = $member->role === Role::Placeholder->value;
+            $workWeeks = $isPlaceholder || $months === [] ? [] : $this->availability->workWeeks($organization, [$memberId]);
             $available = $isPlaceholder || $months === []
                 ? []
-                : $this->availability->monthsFor($organization, [$memberId], $months);
+                : $this->availability->monthsFor($organization, [$memberId], $months, $workWeeks);
+            $noMinimum = $isPlaceholder ? [] : $this->availability->noMinimumMonths($organization, [$memberId], $months, $workWeeks);
 
             // DC-2: the person's seconds per month and project once the whole save is applied
             $removed = array_fill_keys($removedProjectIds, true);
@@ -282,6 +289,7 @@ class AllocationService
                     $cell['planned_seconds'],
                     $availableSeconds,
                     $totalAfter - $cell['planned_seconds'],
+                    $noMinimum[$memberId][$cell['month']] ?? false,
                 );
                 if (! $decision['allowed']) {
                     $errors['cells.'.$index.'.planned_seconds'] = [self::overMessage($member, $cell['month'], $decision['ceiling_seconds'])];

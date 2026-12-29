@@ -70,7 +70,7 @@ class ChargeabilityService
             $absenceProjectIds,
         );
 
-        /** @var array<string, list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int}>> $workWeeks */
+        /** @var array<string, list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null}>> $workWeeks */
         $workWeeks = [];
         MemberWorkWeek::query()
             ->where('organization_id', '=', $organization->getKey())
@@ -179,8 +179,8 @@ class ChargeabilityService
     /**
      * The working-week row in force on a local date: the greatest effective_from on or before it.
      *
-     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int}>  $weeks  oldest first
-     * @return array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int}|null
+     * @param  list<array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null}>  $weeks  oldest first
+     * @return array{effective_from: CarbonImmutable, weekly_seconds: int, target_percent: int|null}|null
      */
     private function rowAt(array $weeks, string $date): ?array
     {

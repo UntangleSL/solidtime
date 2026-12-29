@@ -20,14 +20,15 @@ class AvailableHoursCalculatorTest extends TestCase
     private const int HOUR = 3600;
 
     /**
-     * @param  list<array{0: string, 1: int}>  $rows
-     * @return list<array{effective_from: CarbonImmutable, weekly_seconds: int}>
+     * @param  list<array{0: string, 1: int, 2?: bool}>  $rows  date, weekly seconds, no minimum hours
+     * @return list<array{effective_from: CarbonImmutable, weekly_seconds: int, no_minimum: bool}>
      */
     private static function weeks(array $rows): array
     {
         return array_map(fn (array $row): array => [
             'effective_from' => CarbonImmutable::parse($row[0], 'Europe/Madrid'),
             'weekly_seconds' => $row[1],
+            'no_minimum' => $row[2] ?? false,
         ], $rows);
     }
 
@@ -193,5 +194,105 @@ class AvailableHoursCalculatorTest extends TestCase
 
         // Assert
         $this->assertSame($expected, $days);
+    }
+
+    /**
+     * No minimum hours (O-01 to O-03, O-05). November 2026 starts on a Sunday and has 21 weekdays, 10 of
+     * them before Monday the 16th; 1 and 2 May 2027 are a weekend.
+     *
+     * @return array<string, array{0: list<array{0: string, 1: int, 2?: bool}>, 1: string, 2: string, 3: list<string>, 4: int|null}>
+     */
+    public static function noMinimumCases(): array
+    {
+        $ordinary = ['2026-01-01', 40 * self::HOUR];
+        $noMinimum = ['2026-01-01', 0, true];
+        $everyDay = array_map(static fn (int $day): string => sprintf('2026-11-%02d', $day), range(1, 30));
+
+        return [
+            'no minimum all month' => [[$noMinimum], '2026-11-01', '2026-11-30', [], null],
+            'agreed hours are a reference only' => [[['2026-01-01', 20 * self::HOUR, true]], '2026-11-01', '2026-11-30', [], null],
+            'ordinary, then no minimum from the 16th' => [[$ordinary, ['2026-11-16', 0, true]], '2026-11-01', '2026-11-30', [], 80 * self::HOUR],
+            'no minimum, then ordinary from the 16th' => [[$noMinimum, ['2026-11-16', 40 * self::HOUR]], '2026-11-01', '2026-11-30', [], 88 * self::HOUR],
+            'no minimum starts mid-month, nothing before' => [[['2026-11-16', 0, true]], '2026-11-01', '2026-11-30', [], null],
+            'an ordinary week of 0 h is not no minimum' => [[['2026-01-01', 0]], '2026-11-01', '2026-11-30', [], 0],
+            'an ordinary week of 0 h, then no minimum' => [[['2026-01-01', 0], ['2026-11-16', 0, true]], '2026-11-01', '2026-11-30', [], 0],
+            'an ordinary month fully absent' => [[$ordinary], '2026-11-01', '2026-11-30', $everyDay, 0],
+            'a mixed month whose ordinary days are all absent' => [[$ordinary, ['2026-11-16', 0, true]], '2026-11-01', '2026-11-30', array_slice($everyDay, 0, 15), 0],
+            'a no minimum month fully absent' => [[$noMinimum], '2026-11-01', '2026-11-30', $everyDay, null],
+            'no working day in the range, ordinary' => [[$ordinary], '2027-05-01', '2027-05-02', [], 0],
+            'no working day in the range, no minimum' => [[$noMinimum], '2027-05-01', '2027-05-02', [], null],
+            'an ordinary week that starts on the last weekend' => [[['2027-01-30', 40 * self::HOUR]], '2027-01-01', '2027-01-31', [], 0],
+            'a no minimum that starts on the last weekend, nothing before' => [[['2027-01-30', 0, true]], '2027-01-01', '2027-01-31', [], null],
+            'no row in force on any day' => [[['2026-12-01', 0, true]], '2026-11-01', '2026-11-30', [], null],
+        ];
+    }
+
+    /**
+     * @param  list<array{0: string, 1: int, 2?: bool}>  $rows
+     * @param  list<string>  $absent
+     */
+    #[DataProvider('noMinimumCases')]
+    public function test_no_minimum_days_are_never_available(array $rows, string $from, string $to, array $absent, ?int $expected): void
+    {
+        // Act
+        $seconds = AvailableHoursCalculator::availableSeconds(
+            self::weeks($rows),
+            CarbonImmutable::parse($from, 'Europe/Madrid'),
+            CarbonImmutable::parse($to, 'Europe/Madrid'),
+            array_fill_keys($absent, true),
+        );
+
+        // Assert
+        $this->assertSame($expected, $seconds);
+    }
+
+    public function test_working_days_leave_out_no_minimum_days(): void
+    {
+        // Arrange
+        $from = CarbonImmutable::parse('2026-11-01', 'Europe/Madrid');
+        $to = CarbonImmutable::parse('2026-11-30', 'Europe/Madrid');
+
+        // Act
+        $mixed = AvailableHoursCalculator::workingDays(self::weeks([['2026-01-01', 40 * self::HOUR], ['2026-11-16', 20 * self::HOUR, true]]), $from, $to);
+        $whole = AvailableHoursCalculator::workingDays(self::weeks([['2026-01-01', 20 * self::HOUR, true]]), $from, $to);
+
+        // Assert
+        $this->assertSame(10, $mixed);
+        $this->assertNull($whole);
+    }
+
+    /**
+     * @return array<string, array{0: list<array{0: string, 1: int, 2?: bool}>, 1: bool}>
+     */
+    public static function hasNoMinimumCases(): array
+    {
+        return [
+            'no rows' => [[], false],
+            'ordinary' => [[['2026-01-01', 40 * self::HOUR]], false],
+            'ordinary week of 0 h' => [[['2026-01-01', 0]], false],
+            'whole month' => [[['2026-01-01', 0, true]], true],
+            'from the 16th' => [[['2026-01-01', 40 * self::HOUR], ['2026-11-16', 0, true]], true],
+            'until the 15th, rows in any order' => [[['2026-11-16', 40 * self::HOUR], ['2026-01-01', 0, true]], true],
+            'from the last day' => [[['2026-01-01', 40 * self::HOUR], ['2026-11-30', 0, true]], true],
+            'from the next month' => [[['2026-01-01', 40 * self::HOUR], ['2026-12-01', 0, true]], false],
+            'ended the day before' => [[['2026-01-01', 0, true], ['2026-11-01', 40 * self::HOUR]], false],
+        ];
+    }
+
+    /**
+     * @param  list<array{0: string, 1: int, 2?: bool}>  $rows
+     */
+    #[DataProvider('hasNoMinimumCases')]
+    public function test_has_no_minimum(array $rows, bool $expected): void
+    {
+        // Act
+        $result = AvailableHoursCalculator::hasNoMinimum(
+            self::weeks($rows),
+            CarbonImmutable::parse('2026-11-01', 'Europe/Madrid'),
+            CarbonImmutable::parse('2026-11-30', 'Europe/Madrid'),
+        );
+
+        // Assert
+        $this->assertSame($expected, $result);
     }
 }

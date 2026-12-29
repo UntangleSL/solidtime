@@ -126,6 +126,23 @@ class PersonAllocationsTest extends TestCaseWithDatabase
         return $member;
     }
 
+    /**
+     * No minimum hours from a date on (O-01).
+     */
+    private function noMinimum(Member $member, string $effectiveFrom = '2026-01-01'): void
+    {
+        $week = new MemberWorkWeek;
+        $week->forceFill([
+            'organization_id' => $member->organization_id,
+            'member_id' => $member->getKey(),
+            'effective_from' => $effectiveFrom,
+            'weekly_seconds' => 0,
+            'chargeability_target_percent' => null,
+            'no_minimum' => true,
+        ]);
+        $week->save();
+    }
+
     private function placeholder(Organization $organization, string $name = 'Former Person'): Member
     {
         $user = User::factory()->placeholder()->create(['name' => $name]);
@@ -869,5 +886,32 @@ class PersonAllocationsTest extends TestCaseWithDatabase
         $json = $read->json();
         $this->assertIsArray($json);
         $this->assertNoKeyMatches($json, '/(amount|cost|margin|revenue|cents)/i');
+    }
+
+    public function test_project_manager_plans_hours_without_a_ceiling_for_a_person_without_minimum(): void
+    {
+        // Arrange: no minimum for one person all along, for the other from Monday 15 March
+        $data = $this->createUserWithRole(Role::Employee);
+        $project = Project::factory()->forOrganization($data->organization)->create();
+        $this->assignProjectManager($project, $data->member);
+        $freelancer = $this->employee($data->organization, 'Fran Freelancer', null);
+        $this->noMinimum($freelancer);
+        $mixed = $this->employee($data->organization, 'Mia Mixed');
+        $this->noMinimum($mixed, '2027-03-15');
+        $unset = $this->employee($data->organization, 'Uma Unset', null);
+        $this->actAs($data->user);
+
+        // Act
+        $save = $this->putPerson($data->organization, $freelancer, [$this->cell($project, '2027-03-01', 60)]);
+        $saveMixed = $this->putPerson($data->organization, $mixed, [$this->cell($project, '2027-03-01', 200)]);
+        $refused = $this->putPerson($data->organization, $unset, [$this->cell($project, '2027-03-01', 60)]);
+
+        // Assert
+        $save->assertNoContent();
+        $saveMixed->assertNoContent();
+        $refused->assertStatus(422);
+        $this->assertSame(60 * self::HOUR, $this->seconds($project, $freelancer, '2027-03-01'));
+        $this->assertSame(200 * self::HOUR, $this->seconds($project, $mixed, '2027-03-01'));
+        $this->assertNull($this->seconds($project, $unset, '2027-03-01'));
     }
 }

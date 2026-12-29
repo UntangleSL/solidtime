@@ -93,6 +93,7 @@ class PeopleSettingsController extends Controller
                 'hourly_cost_cents' => $currentRate?->hourly_cost_cents,
                 'weekly_seconds' => $currentWeek?->weekly_seconds,
                 'target_percent' => $currentWeek?->chargeability_target_percent,
+                'no_minimum' => $currentWeek !== null && $currentWeek->no_minimum,
                 'since' => $this->since($currentRate, $currentWeek),
                 'cost_rates' => array_map(fn (MemberCostRate $rate): array => $this->costRateData($rate), $memberRates),
                 'work_weeks' => array_map(fn (MemberWorkWeek $week): array => $this->workWeekData($week), $memberWeeks),
@@ -154,8 +155,8 @@ class PeopleSettingsController extends Controller
     }
 
     /**
-     * A new working week with its chargeability target from a date on. A second row on the same date is
-     * a 422.
+     * A new working week with its chargeability target from a date on, or no minimum hours from that date
+     * on (O-01). A second row on the same date is a 422.
      */
     public function storeWorkWeek(WorkWeekRequest $request, Organization $organization, string $memberId): JsonResponse
     {
@@ -178,6 +179,7 @@ class PeopleSettingsController extends Controller
                 'effective_from' => $effectiveFrom,
                 'weekly_seconds' => $request->weeklySeconds(),
                 'chargeability_target_percent' => $request->targetPercent(),
+                'no_minimum' => $request->noMinimum(),
             ]);
             $week->save();
         } catch (UniqueConstraintViolationException) {
@@ -278,7 +280,7 @@ class PeopleSettingsController extends Controller
     }
 
     /**
-     * @return array{id: string, effective_from: string, weekly_seconds: int, target_percent: int}
+     * @return array{id: string, effective_from: string, weekly_seconds: int, target_percent: int|null, no_minimum: bool}
      */
     private function workWeekData(MemberWorkWeek $week): array
     {
@@ -287,6 +289,7 @@ class PeopleSettingsController extends Controller
             'effective_from' => $week->effective_from->format('Y-m-d'),
             'weekly_seconds' => $week->weekly_seconds,
             'target_percent' => $week->chargeability_target_percent,
+            'no_minimum' => $week->no_minimum,
         ];
     }
 

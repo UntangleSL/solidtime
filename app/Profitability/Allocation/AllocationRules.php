@@ -16,6 +16,7 @@ use App\Profitability\Periods\PeriodCalendar;
  *   exceed their available hours for the month, compared in exact seconds.
  * - A person without a working week in force has null availability, which counts as 0 here, so raises are
  *   blocked (D-12).
+ * - A month with days without minimum hours has no ceiling: anything is allowed (O-02, O-03).
  * - The ceiling offered in the "Assign :free or less" message is the free time floored to the 30-minute
  *   input step, so the value it names can always be typed.
  *
@@ -30,11 +31,13 @@ final class AllocationRules
      * @param  int  $newSeconds  the submitted value
      * @param  int|null  $availableSeconds  the person's available seconds for the month, null without a working week
      * @param  int  $elsewhereSeconds  the person's allocations for the month on every other project
+     * @param  bool  $unlimited  the person has no minimum hours on some day of the month
      * @return array{allowed: bool, ceiling_seconds: int}
      */
-    public static function decide(int $existingSeconds, int $newSeconds, ?int $availableSeconds, int $elsewhereSeconds): array
+    public static function decide(int $existingSeconds, int $newSeconds, ?int $availableSeconds, int $elsewhereSeconds, bool $unlimited = false): array
     {
-        $allowed = $newSeconds <= $existingSeconds
+        $allowed = $unlimited
+            || $newSeconds <= $existingSeconds
             || $elsewhereSeconds + $newSeconds <= ($availableSeconds ?? 0);
 
         return [
