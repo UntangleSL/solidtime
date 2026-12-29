@@ -154,6 +154,20 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 - **SYNC2-01**: Background periodic sync or Graph webhooks for near-real-time updates
 - **SYNC2-02**: Additional/shared calendars beyond the primary calendar
 
+### People from the HR app and Microsoft 365 (draft, owner request 2026-12-29, not discussed yet)
+
+- **HRIS-01**: Working week, holiday calendars and approved absences of each person are read from the HR app, which is their single source; in solidtime they become read-only
+- **HRIS-02**: A change or cancellation in the HR app reaches solidtime without manual work, and an outage of the HR app never deletes data already received
+- **HRIS-03**: People of the Microsoft 365 operation groups are created in solidtime before their first sign-in, with the role that matches their group; leaving the groups removes access and keeps their hours
+- **HRIS-04**: Owner/Admin see which people could not be matched between the HR app, Microsoft 365 and solidtime
+
+### Reminders (draft, owner request 2026-12-29, not discussed yet)
+
+- **REMI-01**: A "Pending" list in the app shows each person what they still have to do, according to their role and permissions
+- **REMI-02**: The same pending items are sent by email on a schedule, grouped in one message and only when something is pending
+- **REMI-03**: Employees are reminded of hours to log, meetings to confirm and the month to close; project managers of plan and assignment gaps; Owner/Admin of missing configuration
+- **REMI-04**: Owner/Admin configure which reminders exist and when they are sent
+
 ## Out of Scope
 
 | Feature | Reason |
@@ -254,4 +268,4 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 
 ---
 *Requirements defined: 2026-10-19*
-*Last updated: 2026-12-01 (Phase 9 defined: PEOP-01..06)*
+*Last updated: 2026-12-29 (drafts added to v2: HRIS-01..04, REMI-01..04)*
