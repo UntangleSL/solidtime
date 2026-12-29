@@ -61,6 +61,14 @@ jobs:
       - name: "Build"
         run: npm run build
 
+      # phpredis 6.4.0 does not compile with the extension installer of the current base image
+      # ("Cannot find php_phpser_api.h"). 6.3.0 is the version of the last good image. Patched here, not
+      # in the upstream Dockerfile; remove it when a build without it works.
+      - name: "Pin phpredis"
+        run: |
+          sed -i -E 's/^(\s+)redis \\$/\1redis-6.3.0 \\/' docker/prod/Dockerfile
+          grep -qE '^\s+redis-6\.3\.0 \\$' docker/prod/Dockerfile
+
       - name: "Docker meta"
         id: meta
         uses: docker/metadata-action@v6
