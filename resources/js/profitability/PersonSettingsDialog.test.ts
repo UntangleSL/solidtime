@@ -390,6 +390,33 @@ describe('PersonSettingsDialog', () => {
         expect(addNotification).toHaveBeenCalledWith('success', 'Working week deleted.');
     });
 
+    it('only sets the target of a person whose hours come from the HR app', async () => {
+        mountDialog(
+            person({
+                weekly_seconds: 144000,
+                work_weeks: [
+                    {
+                        id: 'w-1',
+                        effective_from: '2026-01-01',
+                        weekly_seconds: 144000,
+                        target_percent: null,
+                        no_minimum: false,
+                        from_hr: true,
+                    },
+                ],
+            })
+        );
+        await flushPromises();
+        expect(byTestId('profitability-work-week-hours')).toHaveLength(0);
+        expect(byTestId('profitability-work-week-no-minimum')).toHaveLength(0);
+        expect(byTestId('profitability-delete-work-week')).toHaveLength(0);
+        await click('profitability-add-work-week');
+        expect(axiosPost).toHaveBeenCalledWith(
+            `${ORG_URL}/settings/people/m-1/work-weeks`,
+            expect.objectContaining({ weekly_seconds: 144000, target_percent: 75 })
+        );
+    });
+
     it('shows the empty history line for a person without values', async () => {
         mountDialog(person({ cost_rates: [], work_weeks: [] }));
         await flushPromises();

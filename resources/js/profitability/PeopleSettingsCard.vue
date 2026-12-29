@@ -102,6 +102,15 @@ function currentCalendar(memberId: string): string | null {
     return calendars.value.some((calendar) => calendar.id === calendarId) ? calendarId : null;
 }
 
+/** The HR app says which calendar a linked person follows; the server refuses a change here. */
+function isHrCalendar(person: SettingsPerson): boolean {
+    const calendarId = calendarOf.value.get(person.member_id) ?? null;
+    return (
+        person.from_hr === true &&
+        calendars.value.some((calendar) => calendar.id === calendarId && calendar.from_hr === true)
+    );
+}
+
 function calendarValue(memberId: string): string | undefined {
     if (!hasCalendars.value) return undefined;
     return currentCalendar(memberId) ?? NO_CALENDAR;
@@ -286,6 +295,7 @@ const NUMBER_CELL = `${CELL} tabular-nums whitespace-nowrap`;
                                                 :model-value="calendarValue(person.member_id)"
                                                 :disabled="
                                                     !hasCalendars ||
+                                                    isHrCalendar(person) ||
                                                     isSavingCalendar(person.member_id)
                                                 "
                                                 @update:model-value="

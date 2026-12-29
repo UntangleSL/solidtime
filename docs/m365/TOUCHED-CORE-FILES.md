@@ -637,3 +637,24 @@ appears in the diff. Before this section, `sh tests/Tools/m365-merge/ledger-chec
 `ledger-check: OK (modified 45, added 873, conflicts 11)` against upstream `b4ee40a3` (merge base
 `d0f5e745`). The eleven files that conflict in a merge preview all have a row from an earlier phase;
 Phase 9.1 touches none of them. Upstream still uses the two bulk route names above at that commit.
+
+## Phase 10: people from the HR app and people without minimum hours
+
+No core file is edited. Everything sits in paths that belong to the fork; `config/hr.php` is a new file.
+
+| Path | Phase 10 content |
+| --- | --- |
+| `config/hr.php` | Address and read key of the HR app, from `HR_API_URL` and `HR_API_TOKEN`. |
+| `app/Profitability/` | The `Hr/` client, rules and sync service, the hourly `profitability:sync-hr` command, the `hr_people` and `hr_syncs` tables, the `no_minimum` and `from_hr` columns and the `routes/hr.php` routes. |
+| `app/Microsoft365/Auth/MicrosoftUserProvisioner.php` | `create()`, shared by the first Microsoft sign-in and the HR sync. |
+| `resources/js/profitability/` | The HR app card, the "No minimum hours" option and texts, and the read-only states of what the HR app owns. |
+| `tests/Feature/Profitability/` and `tests/Unit/Profitability/` | Tests of the sync, its rules, its client and the access matrix rows. |
+| `lang/en/profitability.php` and `lang/es/profitability.php` | The texts of both. |
+| `e2e/profitability-people.spec.ts` | The browser case of a person without minimum hours. |
+| `docs/deploy/CONEXION-RRHH.md` | One-page owner note in Spanish: how to connect it and what changes. |
+
+### Seams a merge must check
+
+| Seam | What it depends on | If upstream changes it |
+| --- | --- | --- |
+| `app/Microsoft365/Auth/MicrosoftUserProvisioner.php`, used by the HR sync | `MemberService::addMember` returns the member, and turns a placeholder with the same address into it. | People from the HR app are created without a member, or twice. `HrSyncTest` covers it in CI. |

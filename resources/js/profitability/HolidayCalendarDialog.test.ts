@@ -313,3 +313,40 @@ describe('HolidayCalendarDialog', () => {
         expect(dialog.emitted('close')).toHaveLength(1);
     });
 });
+
+describe('HolidayCalendarDialog of the HR app', () => {
+    it('shows the holidays without any way to change them', async () => {
+        axiosGet.mockResolvedValue({
+            data: {
+                data: {
+                    id: 'c-1',
+                    name: 'Madrid',
+                    people_count: 4,
+                    from_hr: true,
+                    holidays: HOLIDAYS,
+                },
+            },
+        });
+        wrapper = mount(HolidayCalendarDialog, {
+            props: { show: true, calendarId: 'c-1' },
+            attachTo: document.body,
+            global: {
+                plugins: [
+                    [
+                        VueQueryPlugin,
+                        {
+                            queryClient: new QueryClient({
+                                defaultOptions: { queries: { retry: false } },
+                            }),
+                        },
+                    ],
+                ],
+            },
+        });
+        await flushPromises();
+        expect(byTestId('profitability-calendar-dialog-from-hr')).toHaveLength(1);
+        expect(byTestId('profitability-calendar-rename-input')).toHaveLength(0);
+        expect(byTestId('profitability-add-holiday')).toHaveLength(0);
+        expect(byTestId('profitability-delete-holiday')).toHaveLength(0);
+    });
+});

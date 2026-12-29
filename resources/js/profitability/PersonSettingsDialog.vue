@@ -103,6 +103,10 @@ const weekHours = ref<number | null>(DEFAULT_HOURS);
 const weekTarget = ref<number | null>(DEFAULT_TARGET);
 // "No minimum hours" (Phase 10, O-01) is one more dated row of the history: only its date is asked for.
 const weekNoMinimum = ref(false);
+// Hours that came from the HR app are changed there (N-07): here only the target, from a date on.
+const hoursFromHr = computed(
+    () => props.person?.work_weeks.some((week) => week.from_hr === true) ?? false
+);
 const weekError = ref<string | null>(null);
 const weekSaving = ref(false);
 
@@ -139,7 +143,10 @@ function onCostInput(event: Event) {
 const canAddWeek = computed(
     () =>
         pickerDate(weekDate.value) !== null &&
-        (weekNoMinimum.value || (isAmount(weekHours.value, 168) && isAmount(weekTarget.value, 100)))
+        (hoursFromHr.value
+            ? isAmount(weekTarget.value, 100)
+            : weekNoMinimum.value ||
+              (isAmount(weekHours.value, 168) && isAmount(weekTarget.value, 100)))
 );
 
 /** "No minimum hours", with the reference hours when some were agreed: "No minimum hours · 30 h". */
@@ -188,11 +195,14 @@ async function addWeek() {
         await addWorkWeek(
             organizationUrl.value,
             person.member_id,
-            weekNoMinimum.value
+            weekNoMinimum.value && !hoursFromHr.value
                 ? { effective_from: effectiveFrom, no_minimum: true }
                 : {
                       effective_from: effectiveFrom,
-                      weekly_seconds: hoursToSeconds(weekHours.value as number),
+                      // The server keeps the hours of the HR app whatever is sent
+                      weekly_seconds: hoursFromHr.value
+                          ? (person.weekly_seconds ?? 0)
+                          : hoursToSeconds(weekHours.value as number),
                       target_percent: Math.round(weekTarget.value as number),
                       no_minimum: false,
                   }
@@ -401,10 +411,18 @@ const CELL =
                     <FieldLegend variant="legend" class="mb-0 text-text-primary">
                         {{ label('admin.settings.dialog.work_week_legend') }}
                     </FieldLegend>
-                    <FieldDescription class="text-text-secondary">
-                        {{ label('admin.settings.dialog.work_week_helper') }}
+                    <FieldDescription
+                        class="text-text-secondary"
+                        data-testid="profitability-work-week-helper">
+                        {{
+                            label(
+                                hoursFromHr
+                                    ? 'admin.hr.hours_read_only'
+                                    : 'admin.settings.dialog.work_week_helper'
+                            )
+                        }}
                     </FieldDescription>
-                    <Field orientation="horizontal">
+                    <Field v-if="!hoursFromHr" orientation="horizontal">
                         <Checkbox
                             id="profitability-work-week-no-minimum"
                             v-model:checked="weekNoMinimum"
@@ -427,7 +445,7 @@ const CELL =
                                 v-model="weekDate"
                                 data-testid="profitability-work-week-date" />
                         </div>
-                        <div v-if="!weekNoMinimum" class="grid gap-1.5 w-32">
+                        <div v-if="!weekNoMinimum && !hoursFromHr" class="grid gap-1.5 w-32">
                             <FieldLabel class="text-xs text-text-secondary">
                                 {{ label('admin.settings.dialog.hours_per_week') }}
                             </FieldLabel>
@@ -446,7 +464,7 @@ const CELL =
                                 </NumberFieldContent>
                             </NumberField>
                         </div>
-                        <div v-if="!weekNoMinimum" class="grid gap-1.5 w-28">
+                        <div v-if="!weekNoMinimum || hoursFromHr" class="grid gap-1.5 w-28">
                             <FieldLabel class="text-xs text-text-secondary">
                                 {{ label('admin.settings.dialog.target') }}
                             </FieldLabel>
@@ -469,7 +487,13 @@ const CELL =
                             :disabled="!canAddWeek || weekSaving"
                             data-testid="profitability-add-work-week"
                             @click="addWeek">
-                            {{ label('admin.settings.dialog.add_work_week') }}
+                            {{
+                                label(
+                                    hoursFromHr
+                                        ? 'admin.hr.set_target'
+                                        : 'admin.settings.dialog.add_work_week'
+                                )
+                            }}
                         </SecondaryButton>
                     </div>
                     <FieldError v-if="weekError" data-testid="profitability-work-week-error">
@@ -510,6 +534,7 @@ const CELL =
                                 </td>
                                 <td :class="[CELL, 'pr-0 text-right']">
                                     <Button
+                                        v-if="!week.from_hr"
                                         variant="ghost"
                                         size="icon"
                                         type="button"

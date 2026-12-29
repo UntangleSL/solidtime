@@ -31,6 +31,8 @@ export interface SettingsWorkWeek {
     target_percent: number | null;
     // From this date the person has no minimum hours (Phase 10, O-01).
     no_minimum: boolean;
+    // True when it came from the HR app: only its target can change here (N-07).
+    from_hr?: boolean;
 }
 
 export interface SettingsPerson {
@@ -44,6 +46,8 @@ export interface SettingsPerson {
     target_percent: number | null;
     no_minimum: boolean;
     since: string | null;
+    // True when this person is linked to the HR app.
+    from_hr?: boolean;
     // Histories, newest first.
     cost_rates: SettingsCostRate[];
     work_weeks: SettingsWorkWeek[];
@@ -144,6 +148,7 @@ function parseWorkWeek(value: unknown): SettingsWorkWeek | null {
         weekly_seconds: value.weekly_seconds,
         target_percent: numberOrNull(value.target_percent),
         no_minimum: value.no_minimum === true,
+        ...(value.from_hr === true ? { from_hr: true } : {}),
     };
 }
 
@@ -165,6 +170,7 @@ export function parsePerson(value: unknown): SettingsPerson | null {
         target_percent: numberOrNull(value.target_percent),
         no_minimum: value.no_minimum === true,
         since: isString(value.since) ? value.since : null,
+        ...(value.from_hr === true ? { from_hr: true } : {}),
         cost_rates: newestFirst(list(value.cost_rates, parseCostRate)),
         work_weeks: newestFirst(list(value.work_weeks, parseWorkWeek)),
     };

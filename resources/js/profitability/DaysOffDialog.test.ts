@@ -133,6 +133,32 @@ afterEach(() => {
 });
 
 describe('DaysOffDialog, self mode', () => {
+    it('is read-only for a person whose days off are kept in the HR app', async () => {
+        axiosGet.mockResolvedValue({
+            data: selfPayload({
+                hr_url: 'https://hr.example.test',
+                days_off: [
+                    {
+                        id: 'd-1',
+                        starts_on: '2027-08-02',
+                        ends_on: '2027-08-13',
+                        working_days: 10,
+                        from_hr: true,
+                    },
+                    { id: 'd-2', starts_on: '2027-09-01', ends_on: '2027-09-01', working_days: 1 },
+                ],
+            }),
+        });
+        mountDialog();
+        await flushPromises();
+        expect(rowTexts()).toHaveLength(2);
+        expect(byTestId('profitability-days-off-add')).toHaveLength(0);
+        // Only the range typed here can still be removed
+        expect(byTestId('profitability-days-off-remove')).toHaveLength(1);
+        const link = one('profitability-days-off-from-hr').querySelector('a');
+        expect(link?.getAttribute('href')).toBe('https://hr.example.test');
+    });
+
     it('loads the member’s own days off from the workPlanning URL', async () => {
         mountDialog();
         await flushPromises();
