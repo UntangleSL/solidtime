@@ -113,6 +113,9 @@ class ProfitabilityLangTest extends TestCase
         'admin.closing.first_month_fixed', 'admin.closing.preview.final',
         'admin.closing.effect.unlocked', 'admin.closing.effect.final', 'admin.closing.confirm.body',
         'closing.errors.bulk', 'days_off.errors.month_closed', 'days_off.month_closed_hint',
+        // Phase 10 (10-04): the HR app card and what it owns
+        'admin.hr.preview.effect', 'admin.hr.reasons.unavailable', 'admin.hr.skip.former',
+        'admin.hr.hours_read_only', 'days_off.errors.from_hr', 'days_off.from_hr_self',
         // Phase 10 (10-01 inventory): people without minimum hours
         'common.no_minimum', 'my_assignments.no_minimum', 'my_assignments.close.no_minimum',
         'admin.settings.dialog.no_minimum', 'admin.settings.dialog.no_minimum_helper',

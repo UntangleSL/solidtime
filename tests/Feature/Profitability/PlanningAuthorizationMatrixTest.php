@@ -18,6 +18,7 @@ use App\Profitability\Http\Controllers\AbsenceOverridesController;
 use App\Profitability\Http\Controllers\ClosingSettingsController;
 use App\Profitability\Http\Controllers\DaysOffController;
 use App\Profitability\Http\Controllers\HolidayCalendarsController;
+use App\Profitability\Http\Controllers\HrSyncController;
 use App\Profitability\Http\Controllers\MonthClosingController;
 use App\Profitability\Http\Controllers\MoveHoursController;
 use App\Profitability\Http\Controllers\MyAssignmentsController;
@@ -76,6 +77,7 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(MoveHoursController::class)]
 #[CoversClass(ClosingSettingsController::class)]
 #[CoversClass(ProjectMonthReviewController::class)]
+#[CoversClass(HrSyncController::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -150,15 +152,37 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     private const string PROJECT_B = 'Quokka Rebrand';
 
     /**
-     * Every route of the eleven planning controllers (32 routes; the per-person allocations of the
+     * Every route of the twelve planning controllers (35 routes; the per-person allocations of the
      * Occupancy panel joined on 2026-12-03, the caller's own months, "Move hours", the month closing
-     * settings and the month review of a project with Phase 9.1): method, route parameters (route parameter => fixture
+     * settings and the month review of a project with Phase 9.1, the HR app with Phase 10): method, route parameters (route parameter => fixture
      * key; `{memberId}`, never `{member}`), body (a key of validBody() or null) and the expected status
      * per scope ('ok' is the route's `success` status). A new Phase 9 route must get a row here
      * (test_every_planning_route_is_in_the_matrix). Never weaken an expectation to make it pass: a
      * mismatch is a defect.
      */
     private const array MATRIX = [
+        // 503: no HR app is configured here, so the two posts answer the reason (HrSyncTest has the rest)
+        'profitability.settings.hr' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::FULL_ONLY,
+        ],
+        'profitability.settings.hr.preview' => [
+            'method' => 'POST',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 503,
+            'expect' => self::FULL_ONLY,
+        ],
+        'profitability.settings.hr.sync' => [
+            'method' => 'POST',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 503,
+            'expect' => self::FULL_ONLY,
+        ],
         'profitability.settings.closing' => [
             'method' => 'GET',
             'params' => ['organization' => 'organization'],
@@ -737,7 +761,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         // Assert: a new route of a Phase 9 controller breaks this equality until it gets a MATRIX row; a
         // route of any other profitability controller breaks AuthorizationMatrixTest's canary instead
         $this->assertSame($expected, $names, 'A new Phase 9 route needs a MATRIX row with its status for every scope');
-        $this->assertCount(32, $names);
+        $this->assertCount(35, $names);
         foreach (AuthorizationMatrixTest::PLANNING_CONTROLLERS as $controller) {
             $this->assertArrayHasKey($controller, $served, $controller.' serves no route');
         }
@@ -767,7 +791,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         }
 
         // Assert: the scan is not vacuous, every route answering with a body was scanned
-        $withBody = array_keys(array_filter(self::MATRIX, fn (array $row): bool => $row['success'] !== 204));
+        $withBody = array_keys(array_filter(self::MATRIX, fn (array $row): bool => $row['success'] < 300 && $row['success'] !== 204));
         sort($withBody);
         $scannedNames = array_keys($scanned);
         sort($scannedNames);

@@ -13,6 +13,7 @@ use App\Profitability\Closing\ProjectMoveRecorder;
 use App\Profitability\Closing\SplitPermit;
 use App\Profitability\Console\RenewPeriodsCommand;
 use App\Profitability\Console\ReportNonBillableCommand;
+use App\Profitability\Console\SyncHrCommand;
 use App\Profitability\Http\Middleware\AtomicBulkTimeEntries;
 use App\Profitability\Http\Middleware\ShareProfitabilityInertiaData;
 use App\Profitability\Http\Middleware\ShareWorkPlanningInertiaData;
@@ -108,7 +109,7 @@ class ProfitabilityServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             // Fork commands
-            $this->commands([ReportNonBillableCommand::class, RenewPeriodsCommand::class]);
+            $this->commands([ReportNonBillableCommand::class, RenewPeriodsCommand::class, SyncHrCommand::class]);
 
             // D-04: the daily renewal safety net is scheduled from here, not from core's Console\Kernel, so
             // the fork stays out of core files. Schedule is a singleton the console kernel builds; the
@@ -119,6 +120,8 @@ class ProfitabilityServiceProvider extends ServiceProvider
                     ->dailyAt($this->configString('profitability.renew_daily_at', '04:30'))
                     ->timezone($this->configString('profitability.timezone', 'Europe/Madrid'))
                     ->withoutOverlapping();
+                // N-08: nothing happens until the first preview is applied
+                $schedule->command('profitability:sync-hr')->hourlyAt(10)->withoutOverlapping(30);
             });
         }
     }

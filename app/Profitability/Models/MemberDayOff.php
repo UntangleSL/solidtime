@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property string $member_id
  * @property CarbonImmutable $starts_on
  * @property CarbonImmutable $ends_on
+ * @property bool $from_hr
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Member $member
@@ -54,6 +55,7 @@ class MemberDayOff extends Model
     protected $casts = [
         'starts_on' => 'immutable_date',
         'ends_on' => 'immutable_date',
+        'from_hr' => 'boolean',
     ];
 
     /**

@@ -8,6 +8,7 @@ use App\Models\Member;
 use App\Models\Organization;
 use App\Models\User;
 use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Hr\HrOwnership;
 use App\Profitability\Http\Requests\CalendarRequest;
 use App\Profitability\Http\Requests\HolidayRequest;
 use App\Profitability\Http\Requests\PersonCalendarRequest;
@@ -36,12 +37,16 @@ use Ramsey\Uuid\Uuid;
  * Phase 8 D-16). Every id is looked up inside the route organization (a holiday inside its calendar);
  * a foreign or unknown id is a plain 404, organization_id always comes from the route.
  *
+ * A calendar that came from the HR app is changed there (Phase 10, N-07): every write on it is a 422, and
+ * so is moving a linked person off it. While the connection is on, the rows say so with `from_hr`.
+ *
  * Names and dates are never logged; responses are explicit arrays, never models.
  */
 class HolidayCalendarsController extends Controller
 {
     public function __construct(
         private readonly ProfitabilityAccess $access,
+        private readonly HrOwnership $hr,
     ) {}
 
     /**
@@ -143,6 +148,7 @@ class HolidayCalendarsController extends Controller
     {
         $this->authorizeFull($request, $organization);
         $model = $this->findCalendar($organization, $calendar);
+        $this->assertOurs($model, 'name');
 
         // Only now, inside the caller's scope, does the body count (no 422 oracle for outsiders)
         $name = app(CalendarRequest::class)->name();
@@ -167,6 +173,7 @@ class HolidayCalendarsController extends Controller
     {
         $this->authorizeFull($request, $organization);
         $model = $this->findCalendar($organization, $calendar);
+        $this->assertOurs($model, 'name');
 
         $model->delete();
 
@@ -180,6 +187,7 @@ class HolidayCalendarsController extends Controller
     {
         $this->authorizeFull($request, $organization);
         $model = $this->findCalendar($organization, $calendar);
+        $this->assertOurs($model, 'date');
 
         // Only now, inside the caller's scope, does the body count (no 422 oracle for outsiders)
         $body = app(HolidayRequest::class);
@@ -223,6 +231,7 @@ class HolidayCalendarsController extends Controller
             ->where('calendar_id', '=', $model->getKey())
             ->whereKey($holiday)
             ->firstOrFail();
+        $this->assertOurs($model, 'date');
         $row->delete();
 
         return response()->noContent();
@@ -239,6 +248,11 @@ class HolidayCalendarsController extends Controller
 
         // Only now, inside the caller's scope, does the body count (no 422 oracle for outsiders)
         $calendarId = app(PersonCalendarRequest::class)->calendarId();
+
+        $current = MemberHolidayCalendar::query()->where('member_id', '=', $member->getKey())->first();
+        if ($current !== null && $current->calendar_id !== $calendarId && $this->hr->ownsMember($member->getKey())) {
+            $this->assertOurs($this->findCalendar($organization, $current->calendar_id), 'calendar_id');
+        }
 
         if ($calendarId === null) {
             MemberHolidayCalendar::query()
@@ -283,6 +297,16 @@ class HolidayCalendarsController extends Controller
         }
     }
 
+    /**
+     * @throws ValidationException when the calendar is kept in the HR app
+     */
+    private function assertOurs(HolidayCalendar $calendar, string $field): void
+    {
+        if ($calendar->hr_id !== null && $this->hr->isActive()) {
+            throw $this->hr->refusal($field);
+        }
+    }
+
     private function findCalendar(Organization $organization, string $calendarId): HolidayCalendar
     {
         /** @var HolidayCalendar $model */
@@ -322,7 +346,7 @@ class HolidayCalendarsController extends Controller
     }
 
     /**
-     * @return array{id: string, name: string, holidays_count: int, people_count: int}
+     * @return array{id: string, name: string, holidays_count: int, people_count: int, from_hr?: bool}
      */
     private function calendarRow(HolidayCalendar $calendar, int $holidaysCount, int $peopleCount): array
     {
@@ -331,11 +355,12 @@ class HolidayCalendarsController extends Controller
             'name' => $calendar->name,
             'holidays_count' => $holidaysCount,
             'people_count' => $peopleCount,
+            ...($this->hr->isActive() ? ['from_hr' => $calendar->hr_id !== null] : []),
         ];
     }
 
     /**
-     * @return array{id: string, name: string, people_count: int, holidays: list<array{id: string, date: string, name: string, is_weekend: bool}>}
+     * @return array{id: string, name: string, people_count: int, from_hr?: bool, holidays: list<array{id: string, date: string, name: string, is_weekend: bool}>}
      */
     private function calendarDetail(HolidayCalendar $calendar): array
     {
@@ -357,6 +382,7 @@ class HolidayCalendarsController extends Controller
             'id' => $calendar->id,
             'name' => $calendar->name,
             'people_count' => $peopleCount,
+            ...($this->hr->isActive() ? ['from_hr' => $calendar->hr_id !== null] : []),
             'holidays' => $holidays,
         ];
     }

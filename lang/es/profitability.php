@@ -513,6 +513,7 @@ return [
             'no_working_days' => 'Estas fechas no tienen días laborables que marcar.',
             'already_marked' => 'Estos días ya están marcados.',
             'month_closed' => ':month está cerrado, así que tus días libres de ese mes no pueden cambiar. Pídelo a un propietario o administrador.',
+            'from_hr' => 'Esto llega de la aplicación de RR. HH. Cámbialo allí.',
         ],
         'toasts' => [
             'added' => 'Días libres añadidos.',
@@ -522,6 +523,9 @@ return [
         'save_error' => 'No se pudieron guardar los cambios. No se ha modificado nada. Inténtalo de nuevo.',
         'try_again' => 'Reintentar',
         'month_closed_hint' => 'Este mes está cerrado.',
+        'from_hr_self' => 'Tus días libres llegan de la aplicación de RR. HH. Pídelos o cámbialos allí.',
+        'from_hr_admin' => 'Los días libres de esta persona llegan de la aplicación de RR. HH. Cámbialos allí.',
+        'open_hr' => 'Abrir la aplicación de RR. HH.',
     ],
 
     'closing' => [
@@ -760,6 +764,46 @@ return [
             'toasts' => [
                 'override_added' => 'Excepción añadida.',
                 'override_removed' => 'Excepción quitada.',
+            ],
+        ],
+
+        'hr' => [
+            'title' => 'Aplicación de RR. HH.',
+            'not_connected' => 'Sin conectar todavía. La conexión necesita en el servidor la clave de lectura de la aplicación de RR. HH.',
+            'helper' => 'Las personas, la jornada, los festivos y los días libres llegan de :host cada hora. Cámbialos allí.',
+            'helper_first' => 'Las personas, la jornada, los festivos y los días libres pueden llegar de :host. No cambia nada hasta que veas la vista previa y la apliques.',
+            'last_success' => 'Última actualización: :date',
+            'last_failure' => 'La actualización de :date falló. No se cambió nada.',
+            'preview_button' => 'Vista previa',
+            'sync_now' => 'Actualizar ahora',
+            'apply' => 'Aplicar',
+            'synced' => 'Actualizado desde la aplicación de RR. HH.',
+            'from_hr' => 'De la aplicación de RR. HH.',
+            'calendar_read_only' => 'Este calendario llega de la aplicación de RR. HH. Cambia allí su nombre y sus festivos.',
+            'hours_read_only' => 'La jornada llega de la aplicación de RR. HH. Aquí solo fijas el objetivo, desde una fecha.',
+            'set_target' => 'Fijar objetivo',
+            'preview' => [
+                'new' => 'Personas nuevas: :n',
+                'new_help' => 'Se añaden como empleados y entran con Microsoft. No se envía ningún email. Cambia su rol en Miembros.',
+                'matched' => 'Ya están aquí, se enlazarán: :n',
+                'skipped' => 'Se quedan fuera: :n',
+                'without_hours' => 'Sin jornada en la aplicación de RR. HH.: :n',
+                'without_hours_help' => 'Añade allí su jornada. Hasta entonces se mantiene lo que haya aquí.',
+                'totals' => 'Ya enlazadas: :linked. Ausencias: :absences. Festivos: :holidays.',
+                'effect' => 'La jornada puesta aquí se sustituye desde la primera fecha que tenga la aplicación de RR. HH. Los objetivos, los roles y las horas cargadas se mantienen.',
+            ],
+            'skip' => [
+                'domain' => 'la dirección no es de la empresa',
+                'no_address' => 'no tiene dirección en la aplicación de RR. HH.',
+                'former' => 'se quitó o se desactivó aquí',
+                'ambiguous' => 'puede ser más de una persona de aquí',
+            ],
+            'reasons' => [
+                'key' => 'La aplicación de RR. HH. no aceptó la clave. Revísala en el servidor.',
+                'unavailable' => 'La aplicación de RR. HH. no respondió. Prueba más tarde.',
+                'malformed' => 'La aplicación de RR. HH. respondió algo inesperado.',
+                'empty' => 'La aplicación de RR. HH. no envió personas.',
+                'conflict' => 'Alguien estaba cambiando los mismos datos. Prueba otra vez.',
             ],
         ],
 

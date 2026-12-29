@@ -31,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property int $weekly_seconds
  * @property int|null $chargeability_target_percent
  * @property bool $no_minimum
+ * @property bool $from_hr
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Member $member
@@ -74,6 +75,7 @@ class MemberWorkWeek extends Model
         'weekly_seconds' => 'integer',
         'chargeability_target_percent' => 'integer',
         'no_minimum' => 'boolean',
+        'from_hr' => 'boolean',
     ];
 
     /**

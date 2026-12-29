@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property string $id
  * @property string $organization_id
  * @property string $name
+ * @property string|null $hr_id the calendar of the HR app this one is, read-only here
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Collection<int, CalendarHoliday> $holidays

@@ -6,6 +6,7 @@ namespace App\Microsoft365\Auth;
 
 use App\Enums\Role;
 use App\Microsoft365\MicrosoftConfig;
+use App\Models\Member;
 use App\Models\Organization;
 use App\Models\User;
 use App\Service\MemberService;
@@ -47,8 +48,20 @@ final class MicrosoftUserProvisioner
         $email = $identity->primaryEmail();
         $name = trim($identity->displayName ?? '');
 
+        return $this->create($organization, $name !== '' ? $name : Str::before($email, '@'), $email, $timezone)->user;
+    }
+
+    /**
+     * Creates the verified, passwordless user and its Employee membership. Also used for people read from
+     * the HR app before their first sign-in: the address must be in an allowed domain, and the sign-in then
+     * links the identity to this user by that address.
+     *
+     * @param  string  $email  lower case
+     */
+    public function create(Organization $organization, string $name, string $email, ?string $timezone): Member
+    {
         $user = new User;
-        $user->name = $name !== '' ? $name : Str::before($email, '@');
+        $user->name = $name;
         $user->email = $email;
         $user->password = null;
         $user->email_verified_at = Carbon::now();
@@ -57,9 +70,7 @@ final class MicrosoftUserProvisioner
         $user->save();
 
         // Sets the current organization and merges a placeholder member with the same email
-        $this->memberService->addMember($user, $organization, Role::Employee);
-
-        return $user;
+        return $this->memberService->addMember($user, $organization, Role::Employee);
     }
 
     private function organization(): Organization

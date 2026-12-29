@@ -9,6 +9,7 @@ use App\Models\Member;
 use App\Models\Organization;
 use App\Models\User;
 use App\Profitability\Access\ProfitabilityAccess;
+use App\Profitability\Hr\HrOwnership;
 use App\Profitability\Http\Requests\CostRateRequest;
 use App\Profitability\Http\Requests\WorkWeekRequest;
 use App\Profitability\Models\MemberCostRate;
@@ -32,6 +33,10 @@ use Illuminate\Validation\ValidationException;
  * and employees never reach hourly costs. Every other caller, a foreign member and a foreign row are the
  * same plain 404 (no oracle for what exists, D-16).
  *
+ * Working weeks that came from the HR app are changed there (Phase 10, N-07): here only the chargeability
+ * target of that person can change, from a date on. While the connection is on, rows and people say so with
+ * `from_hr`.
+ *
  * Cost values are never logged and the models are not audited: the response is built from explicit
  * arrays and nothing else leaves this controller.
  */
@@ -40,6 +45,7 @@ class PeopleSettingsController extends Controller
     public function __construct(
         private readonly ProfitabilityAccess $access,
         private readonly ConsumptionQuery $consumption,
+        private readonly HrOwnership $hr,
     ) {}
 
     /**
@@ -78,6 +84,7 @@ class PeopleSettingsController extends Controller
                 $workWeeks[$week->member_id][] = $week;
             });
 
+        $linked = $this->hr->memberIds($organization->getKey());
         $rows = [];
         foreach ($members as $member) {
             $memberRates = $costRates[$member->getKey()] ?? [];
@@ -95,6 +102,7 @@ class PeopleSettingsController extends Controller
                 'target_percent' => $currentWeek?->chargeability_target_percent,
                 'no_minimum' => $currentWeek !== null && $currentWeek->no_minimum,
                 'since' => $this->since($currentRate, $currentWeek),
+                ...($this->hr->isActive() ? ['from_hr' => isset($linked[$member->getKey()])] : []),
                 'cost_rates' => array_map(fn (MemberCostRate $rate): array => $this->costRateData($rate), $memberRates),
                 'work_weeks' => array_map(fn (MemberWorkWeek $week): array => $this->workWeekData($week), $memberWeeks),
             ];
@@ -164,6 +172,16 @@ class PeopleSettingsController extends Controller
         $model = $this->findMember($organization, $memberId);
 
         $effectiveFrom = $request->effectiveFrom();
+        /** @var list<MemberWorkWeek> $weeks */
+        $weeks = MemberWorkWeek::query()
+            ->where('member_id', '=', $model->getKey())
+            ->orderByDesc('effective_from')
+            ->get()
+            ->all();
+        if ($this->hr->isActive() && $this->hasHrWeek($weeks)) {
+            return $this->storeTarget($weeks, $effectiveFrom, $request->targetPercent());
+        }
+
         $exists = MemberWorkWeek::query()
             ->where('member_id', '=', $model->getKey())
             ->where('effective_from', '=', $effectiveFrom)
@@ -190,6 +208,51 @@ class PeopleSettingsController extends Controller
         return new JsonResponse(['data' => $this->workWeekData($week->refresh())], 201);
     }
 
+    /**
+     * The target of a person whose hours come from the HR app: the hours sent are ignored, the ones in
+     * force that day stay. The next sync keeps the date and the target.
+     *
+     * @param  list<MemberWorkWeek>  $weeksNewestFirst
+     */
+    private function storeTarget(array $weeksNewestFirst, string $effectiveFrom, ?int $targetPercent): JsonResponse
+    {
+        $inForce = $this->currentRow($weeksNewestFirst, $effectiveFrom);
+        if (! $inForce instanceof MemberWorkWeek) {
+            throw $this->hr->refusal('effective_from');
+        }
+
+        $isSameDate = $inForce->effective_from->format('Y-m-d') === $effectiveFrom;
+        $week = $isSameDate ? $inForce : (new MemberWorkWeek)->forceFill([
+            'organization_id' => $inForce->organization_id,
+            'member_id' => $inForce->member_id,
+            'effective_from' => $effectiveFrom,
+            'weekly_seconds' => $inForce->weekly_seconds,
+            'no_minimum' => $inForce->no_minimum,
+            'from_hr' => $inForce->from_hr,
+        ]);
+        try {
+            $week->forceFill(['chargeability_target_percent' => $targetPercent])->save();
+        } catch (UniqueConstraintViolationException) {
+            throw $this->duplicateDate();
+        }
+
+        return new JsonResponse(['data' => $this->workWeekData($week->refresh())], 201);
+    }
+
+    /**
+     * @param  list<MemberWorkWeek>  $weeks
+     */
+    private function hasHrWeek(array $weeks): bool
+    {
+        foreach ($weeks as $week) {
+            if ($week->from_hr) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function destroyWorkWeek(Request $request, Organization $organization, string $memberId, string $week): Response
     {
         $this->authorizeFull($request, $organization);
@@ -201,6 +264,9 @@ class PeopleSettingsController extends Controller
             ->where('member_id', '=', $model->getKey())
             ->whereKey($week)
             ->firstOrFail();
+        if ($row->from_hr && $this->hr->isActive()) {
+            throw $this->hr->refusal('effective_from');
+        }
         $row->delete();
 
         return response()->noContent();
@@ -280,7 +346,7 @@ class PeopleSettingsController extends Controller
     }
 
     /**
-     * @return array{id: string, effective_from: string, weekly_seconds: int, target_percent: int|null, no_minimum: bool}
+     * @return array{id: string, effective_from: string, weekly_seconds: int, target_percent: int|null, no_minimum: bool, from_hr?: bool}
      */
     private function workWeekData(MemberWorkWeek $week): array
     {
@@ -290,6 +356,7 @@ class PeopleSettingsController extends Controller
             'weekly_seconds' => $week->weekly_seconds,
             'target_percent' => $week->chargeability_target_percent,
             'no_minimum' => $week->no_minimum,
+            ...($this->hr->isActive() ? ['from_hr' => $week->from_hr] : []),
         ];
     }
 

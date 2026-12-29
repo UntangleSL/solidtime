@@ -16,6 +16,7 @@ use App\Profitability\Closing\ClosingCopy;
 use App\Profitability\Closing\ClosingSettings;
 use App\Profitability\Closing\MonthState;
 use App\Profitability\Enums\AbsenceOverrideKind;
+use App\Profitability\Hr\HrOwnership;
 use App\Profitability\Http\Requests\DayOffRequest;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\HolidayCalendar;
@@ -57,6 +58,10 @@ use Illuminate\Validation\ValidationException;
  * the /me list marks those rows `locked`. The admin routes are not restricted: they belong to Owner and
  * Admin, so the rule lives in the /me actions and never in what both doors share.
  *
+ * The days off of people linked to the HR app are kept there (Phase 10, N-07): nobody adds ranges for them
+ * here and the ranges that came from there can't be removed, through either door. While the
+ * connection is on, the lists say so with `hr_url` and `from_hr`.
+ *
  * A store answers with the months from the current month on that the new range leaves over-allocated
  * (OverAllocationNotice, D-04); assignments are never changed.
  *
@@ -76,6 +81,7 @@ class DaysOffController extends Controller
         private readonly OverAllocationNotice $notice,
         private readonly ClosingSettings $closing,
         private readonly ClosedMonthGuard $guard,
+        private readonly HrOwnership $hr,
     ) {}
 
     /**
@@ -251,6 +257,9 @@ class DaysOffController extends Controller
             'calendar' => $calendar === null ? null : ['id' => $calendar->getKey(), 'name' => $calendar->name],
             'days_off' => $rows,
         ];
+        if ($this->hr->ownsMember($member->getKey())) {
+            $data['hr_url'] = $this->hr->url();
+        }
         if ($self) {
             // The Admin's extra days off, read-only for the employee: no id, never the note (D-07, D-11)
             $data['admin_days_off'] = array_map(fn (MemberAbsenceOverride $row): array => [
@@ -273,6 +282,10 @@ class DaysOffController extends Controller
 
     private function storeFor(Organization $organization, Member $member, DayOffRequest $body): JsonResponse
     {
+        if ($this->hr->ownsMember($member->getKey())) {
+            throw $this->hr->refusal('starts_on');
+        }
+
         $normalized = AbsenceResolver::normalizeRange($body->startsOn(), $body->endsOn());
         if ($normalized === null) {
             throw $this->noWorkingDays();
@@ -320,7 +333,11 @@ class DaysOffController extends Controller
 
     private function destroyFor(Organization $organization, Member $member, string $dayOff): Response
     {
-        $this->findDayOff($organization, $member, $dayOff)->delete();
+        $row = $this->findDayOff($organization, $member, $dayOff);
+        if ($row->from_hr && $this->hr->isActive()) {
+            throw $this->hr->refusal('starts_on');
+        }
+        $row->delete();
 
         return response()->noContent();
     }
@@ -495,7 +512,7 @@ class DaysOffController extends Controller
 
     /**
      * @param  array<string, true>  $holidaySet
-     * @return array{id: string, starts_on: string, ends_on: string, working_days: int}
+     * @return array{id: string, starts_on: string, ends_on: string, working_days: int, from_hr?: bool}
      */
     private function dayOffRow(MemberDayOff $row, array $holidaySet): array
     {
@@ -507,6 +524,7 @@ class DaysOffController extends Controller
             'starts_on' => $from,
             'ends_on' => $to,
             'working_days' => AbsenceResolver::countWeekdays($from, $to, $holidaySet),
+            ...($this->hr->isActive() ? ['from_hr' => $row->from_hr] : []),
         ];
     }
 

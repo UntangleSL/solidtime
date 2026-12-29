@@ -123,6 +123,7 @@ class AuthorizationMatrixTest extends TestCaseWithDatabase
         'App\\Profitability\\Http\\Controllers\\MoveHoursController',
         'App\\Profitability\\Http\\Controllers\\ClosingSettingsController',
         'App\\Profitability\\Http\\Controllers\\ProjectMonthReviewController',
+        'App\\Profitability\\Http\\Controllers\\HrSyncController',
     ];
 
     /**

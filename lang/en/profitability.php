@@ -519,6 +519,7 @@ return [
             'no_working_days' => 'These dates have no working days to mark.',
             'already_marked' => 'These days are already marked.',
             'month_closed' => ':month is closed, so your days off in it can\'t change. Ask an Owner or Admin.',
+            'from_hr' => 'This comes from the HR app. Change it there.',
         ],
         'toasts' => [
             'added' => 'Days off added.',
@@ -528,6 +529,9 @@ return [
         'save_error' => 'Couldn\'t save your changes. Nothing was changed. Try again.',
         'try_again' => 'Try again',
         'month_closed_hint' => 'This month is closed.',
+        'from_hr_self' => 'Your days off come from the HR app. Request or change them there.',
+        'from_hr_admin' => 'This person\'s days off come from the HR app. Change them there.',
+        'open_hr' => 'Open the HR app',
     ],
 
     'closing' => [
@@ -766,6 +770,46 @@ return [
             'toasts' => [
                 'override_added' => 'Override added.',
                 'override_removed' => 'Override removed.',
+            ],
+        ],
+
+        'hr' => [
+            'title' => 'HR app',
+            'not_connected' => 'Not connected yet. The connection needs the read key of the HR app on the server.',
+            'helper' => 'People, weekly hours, holidays and days off come from :host, every hour. Change them there.',
+            'helper_first' => 'People, weekly hours, holidays and days off can come from :host. Nothing changes until you look at the preview and apply it.',
+            'last_success' => 'Last update: :date',
+            'last_failure' => 'The update of :date failed. Nothing was changed.',
+            'preview_button' => 'Preview',
+            'sync_now' => 'Update now',
+            'apply' => 'Apply',
+            'synced' => 'Updated from the HR app.',
+            'from_hr' => 'From the HR app',
+            'calendar_read_only' => 'This calendar comes from the HR app. Change its name and holidays there.',
+            'hours_read_only' => 'The weekly hours come from the HR app. Here you only set the target, from a date on.',
+            'set_target' => 'Set target',
+            'preview' => [
+                'new' => 'New people: :n',
+                'new_help' => 'They are added as Employee and sign in with Microsoft. No email is sent. Change their role in Members.',
+                'matched' => 'Already here, will be linked: :n',
+                'skipped' => 'Left out: :n',
+                'without_hours' => 'No weekly hours in the HR app: :n',
+                'without_hours_help' => 'Add their hours there. Until then, what is set here stays.',
+                'totals' => 'Linked before: :linked. Absences: :absences. Holidays: :holidays.',
+                'effect' => 'Weekly hours set here are replaced from the first date the HR app has. Targets, roles and logged hours stay.',
+            ],
+            'skip' => [
+                'domain' => 'the address is not from the company',
+                'no_address' => 'no address in the HR app',
+                'former' => 'was removed or deactivated here',
+                'ambiguous' => 'more than one person here could be this one',
+            ],
+            'reasons' => [
+                'key' => 'The HR app did not accept the key. Check it on the server.',
+                'unavailable' => 'The HR app did not answer. Try again later.',
+                'malformed' => 'The HR app answered something unexpected.',
+                'empty' => 'The HR app sent no people.',
+                'conflict' => 'Someone was changing the same data. Try again.',
             ],
         ],
 
