@@ -39,12 +39,14 @@ use App\Profitability\ProfitabilityServiceProvider;
 use App\Profitability\Reporting\AvailabilityService;
 use App\Profitability\Reporting\LoggedHoursQuery;
 use App\Profitability\TimeEntries\EnforceBillableOnBillableProject;
+use App\Service\BillingContract;
 use App\Service\DeletionService;
 use App\Service\MemberService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
+use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
@@ -557,8 +559,11 @@ class MoveHoursTest extends TestCaseWithDatabase
 
     public function test_without_billable_rates_a_move_never_sets_billable(): void
     {
-        // Arrange: set before any request, the controller is kept between the requests of a test
-        $this->actAsOrganizationWithoutBillableRates();
+        // Arrange: set before any request, the controller is kept between the requests of a test. Only this
+        // answer is replaced: a web route also asks the contract for what the page shares (the goal limit)
+        $this->partialMock(BillingContract::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('canUseBillableRates')->andReturn(false);
+        });
         $data = $this->fixture();
         $client = Project::factory()->forOrganization($data->organization)->isPublic()->billable(10000)->create();
         $entry = $this->workEntry($data->member, $data->x, '2027-01-11 08:00:00', self::HOUR);
@@ -694,8 +699,13 @@ class MoveHoursTest extends TestCaseWithDatabase
         // Arrange: the person and a colleague each moved one entry
         $data = $this->fixture();
         $colleague = $this->memberOf($data->organization, Role::Employee);
-        foreach ([$data, $colleague] as $person) {
-            $entry = $this->workEntry($person->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR);
+        // Both entries exist before the first request: a signed-in person can not add time to a month in review
+        $entries = array_map(
+            fn (object $person): TimeEntry => $this->workEntry($person->member, $data->x, '2027-01-11 08:00:00', 8 * self::HOUR),
+            [$data, $colleague],
+        );
+        foreach ([$data, $colleague] as $index => $person) {
+            $entry = $entries[$index];
             $this->edit($data->organization, $person->user, $entry, ['project_id' => $data->y->getKey()])->assertOk();
         }
         $this->assertDatabaseCount(TimeEntryProjectMove::class, 2);
