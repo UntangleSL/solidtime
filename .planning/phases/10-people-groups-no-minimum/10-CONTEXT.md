@@ -54,29 +54,42 @@ told that hours are missing. Keep it simple and light.
   are still in a group. They are listed as skipped (reason `former`). Reason: core's re-add deletes the
   placeholder member, and with it its cost rates, working weeks and planned hours.
 
-## Microsoft Graph facts (Microsoft Learn, read 2026-12-29)
+## Change of source, 2026-12-29 (owner: "you can now connect your app to the HR app")
 
-- App-only token: `POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`,
-  `grant_type=client_credentials`, `scope=https://graph.microsoft.com/.default`.
-- Needed APPLICATION permissions: `GroupMember.Read.All` (list groups and members) and `User.ReadBasic.All`
-  (name, mail, user principal name of members). Without the second one members come back with null
-  properties: a member with a null `userPrincipalName` is a missing-permission error, not a person to skip.
-- `User.ReadBasic.All` does not cover `accountEnabled` or `userType`: guests are recognized by `#EXT#` in the
-  user principal name. A disabled account cannot sign in anyway.
-- The OData cast (`/transitiveMembers/microsoft.graph.user`) needs `ConsistencyLevel: eventual` and
-  `$count=true`. Page size 100 by default, 999 at most; follow `@odata.nextLink`.
-- A hidden-membership group needs one more permission: such groups are not supported (O-10 applies).
-- Owner action before the first use: add both permissions to the existing registration and grant admin
-  consent. Nothing else changes in Entra or in Dokploy.
+The HR app now has a read-only API with people, dated weekly hours, holiday calendars and approved
+absences. D-01, D-04, O-06, O-08, O-09 and O-10 as written for Microsoft groups are replaced by:
+
+- **D-06** People, weekly hours, holidays and absences come from the HR app. Microsoft 365 is only the sign-in.
+- **N-01 Roles:** the API has no groups. New people enter as Employee; Owner/Admin change the role in Members.
+  The sync never changes a role.
+- **N-02 Matching:** by the HR id once linked; before that by address, then by the same local part in another
+  allowed domain when exactly one member matches. The preview shows the match.
+- **N-03 No minimum** follows the contract type: interns and freelancers. The type has no history: for someone
+  with a contract date later than the entry date, the time in between is no minimum; a change of type seen
+  later applies from the day it is seen (or the contract date).
+- **N-04 Hours** replace the dates given by hand from the first HR date on. The chargeability target is ours: it is
+  kept on every row and is null when nobody set it. The day after the exit date starts a 0 h week.
+- **N-05 Holidays:** a calendar is taken over by HR id, or by the same name the first time. Only years for which the HR
+  app has holidays are replaced.
+- **N-06 Absences:** from the first day of the oldest month that is not final to the end of next year, replaced
+  whole, overlapping ones merged. Days entered by hand stay and can be deleted.
+- **N-07 Read only:** what came from the HR app can't be edited in solidtime, and linked people do not add days
+  off here. Admin overrides (works these days, extra day off) stay.
+- **N-08 Preview first**, then every hour by itself. Any error, or an empty people list, changes nothing and the
+  card says why. O-07, O-11, O-12 and O-13 stand.
+
+API facts: `GET /api/data/{people,hours,calendars,absences?from&to}`, bearer key; any answer other than 200 means "no
+data", never "empty". Absences may overlap and do not say their kind. Dates may be null. Key and address are
+environment variables (`HR_API_URL`, `HR_API_TOKEN`): the key is set by the owner in Dokploy, never here.
 
 ## Out of scope
 
-HR app connection, notifications, emails, removing people automatically, creating projects or tags from
-groups, assigning project managers from groups, writing to Microsoft 365.
+Notifications, emails, removing people automatically, roles from groups, writing to the HR app or to
+Microsoft 365.
 
 ## Constraints
 
 No core file edited (docs/m365/TOUCHED-CORE-FILES.md). `app/Profitability` is not referenced from outside
-its folder (ProfitabilityIsolationTest). No new environment variable. No names of people, no real group
+its folder (ProfitabilityIsolationTest). Two new environment variables (HR_API_URL, HR_API_TOKEN). No names of people, no real group
 names and no ids in the repository: it is public. Code is pushed once per finished wave after local
 tests; documentation commits carry `[skip ci]`.

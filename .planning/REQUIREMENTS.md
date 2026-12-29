@@ -143,12 +143,15 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 
 Defined 2026-12-29 (Phase 10, owner).
 
-- [ ] **USER-01**: People of the Microsoft 365 groups chosen by Owner/Admin exist in solidtime before their first sign-in, with the role chosen for their group (the highest when they are in several); nothing is applied before Owner/Admin sees the list of changes
-- [ ] **USER-02**: Later group changes reach solidtime by themselves every day; someone who leaves every group goes back to Employee, and nobody is removed nor any hour touched
-- [ ] **USER-03**: When Microsoft does not answer completely or a group disappears, nothing changes; Owner/Admin see why, and which people were skipped and for what reason
+- [ ] **USER-01**: People of the HR app exist in solidtime before their first sign-in, as Employee, and sign in as that same user; nothing is applied before Owner/Admin sees the list of changes. Roles are set in Members
+- [ ] **USER-02**: Later changes in the HR app reach solidtime by themselves every hour; nobody is removed, brought back or given another role, and no hour is touched
+- [ ] **USER-03**: When the HR app does not answer completely, nothing changes; Owner/Admin see why, and which people were skipped and for what reason
 - [ ] **FLEX-01**: Interns, freelancers and other externals can have no minimum hours: they log time or not, and never get missing hours
 - [ ] **FLEX-02**: A project manager can plan hours for them without a limit; without a plan, only what they report counts
 - [ ] **FLEX-03**: Owner/Admin mark from which date a person has no minimum hours; it is shown as such, not as "working week not set"
+- [ ] **HRIS-01**: Working week, holiday calendars and approved absences of each person are read from the HR app, which is their single source; in solidtime they become read-only
+- [ ] **HRIS-02**: A change or cancellation in the HR app reaches solidtime without manual work, and an outage of the HR app never deletes data already received
+- [ ] **HRIS-03**: Owner/Admin see which people could not be matched between the HR app and solidtime
 
 ## v2 Requirements
 
@@ -167,9 +170,6 @@ Defined 2026-12-29 (Phase 10, owner).
 
 ### People data from the HR app (draft, owner request 2026-12-29, not discussed yet)
 
-- **HRIS-01**: Working week, holiday calendars and approved absences of each person are read from the HR app, which is their single source; in solidtime they become read-only
-- **HRIS-02**: A change or cancellation in the HR app reaches solidtime without manual work, and an outage of the HR app never deletes data already received
-- **HRIS-03**: Owner/Admin see which people could not be matched between the HR app and solidtime
 
 ### Reminders (draft, owner decisions 2026-12-29)
 
@@ -277,12 +277,15 @@ Defined 2026-12-29 (Phase 10, owner).
 | FLEX-01 | Phase 10 | Pending |
 | FLEX-02 | Phase 10 | Pending |
 | FLEX-03 | Phase 10 | Pending |
+| HRIS-01 | Phase 10 | Pending |
+| HRIS-02 | Phase 10 | Pending |
+| HRIS-03 | Phase 10 | Pending |
 
 **Coverage:**
-- v1 requirements: 78 total
-- Mapped to phases: 78
+- v1 requirements: 81 total
+- Mapped to phases: 81
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-10-19*
-*Last updated: 2026-12-29 (Phase 10 defined: USER-01..03, FLEX-01..03; drafts HRIS and REMI in v2)*
+*Last updated: 2026-12-29 (Phase 10 defined: USER-01..03, FLEX-01..03; HRIS-01..03 moved in from v2 when the HR app published its API; drafts REMI in v2)*

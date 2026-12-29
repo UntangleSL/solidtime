@@ -35,7 +35,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 8: Project Hour Budgets & Profitability** - Each project carries its contract terms (hours and EUR, renewing); billable time consumes them; profitability by project, client and month with projection to close; team chargeability
 - [x] **Phase 9: People Assignment & Occupancy** - People assigned to projects with planned hours per month, occupancy, holiday calendars and days off; employees see their assignment
 - [x] **Phase 9.1: Way of Working (Plan vs Actual)** (INSERTED) - People close their month, a longer project review where they can still move hours between projects, "Missing hours", and plan vs actual with pace for each role
-- [ ] **Phase 10: People, Groups and No Minimum Hours** - People and roles come from the Microsoft 365 groups, with a preview before applying; interns, freelancers and externals can be planned and report without minimum hours
+- [ ] **Phase 10: People, Groups and No Minimum Hours** - People, weekly hours, holidays and absences come from the HR app, with a preview before applying; interns, freelancers and externals can be planned and report without minimum hours
 
 ## Phase Details
 
@@ -545,13 +545,13 @@ Plans:
 
 ### Phase 10: People, Groups and No Minimum Hours
 
-**Goal**: As Untangle, I want the team already in solidtime with the role of their Microsoft 365 group, and people without minimum hours treated as such, so that nobody is set up by hand and nobody gets false warnings.
+**Goal**: As Untangle, I want the team, its hours, holidays and absences read from the HR app, and people without minimum hours treated as such, so that nobody is set up by hand and nobody gets false warnings.
 **Depends on**: Phase 9.1
-**Requirements**: USER-01, USER-02, USER-03, FLEX-01, FLEX-02, FLEX-03
+**Requirements**: USER-01, USER-02, USER-03, FLEX-01, FLEX-02, FLEX-03, HRIS-01, HRIS-02, HRIS-03
 **Success Criteria** (what must be TRUE):
-  1. Owner/Admin choose a role per Microsoft 365 group, see who would be created, changed or skipped, and apply it; a person created this way signs in with Microsoft into that same user.
-  2. Every day group changes are applied; the Owner and people who never came from a group are not changed, and leaving every group gives Employee without removing anybody or any hour.
-  3. If Microsoft fails, the permission is missing or a group disappears or empties, nothing changes and the card says why.
+  1. Owner/Admin see who would be added, matched or skipped from the HR app, and apply it; a person created this way signs in with Microsoft into that same user.
+  2. Every hour weekly hours, holidays and approved absences are the ones of the HR app and are read-only here; nobody is removed, brought back or given another role.
+  3. If the HR app fails or answers incompletely, nothing changes and the card says why.
   4. Owner/Admin mark a person as having no minimum hours from a date; from then on no missing hours, no over-allocation warning and no "working week not set" appear for them.
   5. A project manager plans hours for such a person without a limit, and plan is compared with what they report.
 
@@ -560,13 +560,15 @@ Plans:
 Plans:
 **Wave 1**
 - [ ] 10-01-PLAN.md — People without minimum hours: the dated mark, planning without a limit and every figure (FLEX-01, FLEX-02, FLEX-03)
-- [ ] 10-03-PLAN.md — Microsoft 365 groups: read, decide and apply, plus the daily check (USER-01, USER-02, USER-03)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 10-02-PLAN.md — No minimum hours on screen, with a browser proof (FLEX-01, FLEX-02, FLEX-03)
-- [ ] 10-04-PLAN.md — Groups card with preview, and the guide to grant the permission (USER-01, USER-03)
+- [ ] 10-03-PLAN.md — HR app: read, decide and apply people, hours, holidays and absences, every hour (USER-01, USER-02, USER-03, HRIS-01, HRIS-02)
 
 **Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-04-PLAN.md — HR card with preview, and read-only data (USER-01, USER-03, HRIS-01, HRIS-03)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 10-05-PLAN.md — Ledger, owner note, deploy and the owner's first preview (USER-01..03, FLEX-01..03)
 
 ## Progress
