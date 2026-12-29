@@ -12,6 +12,7 @@ import {
     getTimeEntriesViaApi,
     setupTestContext,
 } from './utils/api';
+import { assertThatTimerIsStopped, startOrStopTimerWithButton } from './utils/currentTimeEntry';
 
 // Fork browser proofs of Phase 9.1 (way of working): the Owner saves the closing rules and an employee
 // closes, is locked out and reopens the month (WORK-01, WORK-03, WORK-04); an employee moves part of
@@ -277,6 +278,63 @@ test('an owner sets the closing rules and an employee closes and reopens the mon
     ]);
     await expect(line).toHaveAttribute('data-state', 'open');
     expect((await logTimeToday()).status()).toBe(201);
+});
+
+test('a refused drag and a refused timer start leave the screen as it was', async ({
+    page,
+    ctx,
+    employee,
+}) => {
+    // Arrange: one hour of the employee today, in a month that the employee has closed
+    const month = serverMonth();
+    const today = serverToday();
+    await setWorkWeek(page, ctx, employee.memberId);
+    await createTimeEntryWithTimestampsViaApi(
+        { ...ctx, memberId: employee.memberId },
+        { description: 'Locked hour', start: `${today}T10:00:00Z`, end: `${today}T11:00:00Z` }
+    );
+    await saveClosingRules(page, ctx, { close_days: 7, review_days: 23, first_month: month });
+    const employeePage = employee.page;
+    const closed = await webRequest(
+        employeePage,
+        'post',
+        `/profitability/organizations/${ctx.orgId}/me/months/${month.slice(0, 7)}/close`,
+        {}
+    );
+    expect(closed.status()).toBe(204);
+    const message = employeePage.getByText(
+        `You closed ${monthName(month)}. Reopen it on your Dashboard to change its time.`
+    );
+    const refusal = (method: string) =>
+        employeePage.waitForResponse(
+            (response) =>
+                response.url().includes('/time-entries') &&
+                response.request().method() === method &&
+                response.status() === 400
+        );
+
+    // Act and assert: the dragged entry goes back to its place
+    await employeePage.goto(`${PLAYWRIGHT_BASE_URL}/calendar`);
+    const event = employeePage.locator('.fc-event').filter({ hasText: 'Locked hour' }).first();
+    await event.scrollIntoViewIfNeeded();
+    await expect(event).toBeVisible();
+    const before = (await event.boundingBox())!;
+    const x = before.x + before.width / 2;
+    const y = before.y + before.height / 2;
+    await employeePage.mouse.move(x, y);
+    await employeePage.mouse.down();
+    await employeePage.mouse.move(x, y + 2 * before.height, { steps: 15 });
+    await Promise.all([refusal('PUT'), employeePage.mouse.up()]);
+    await expect(message.first()).toBeVisible();
+    await expect
+        .poll(async () => Math.abs(((await event.boundingBox())?.y ?? 0) - before.y))
+        .toBeLessThan(3);
+
+    // Act and assert: the timer does not run
+    await employeePage.goto(`${PLAYWRIGHT_BASE_URL}/dashboard`);
+    await Promise.all([refusal('POST'), startOrStopTimerWithButton(employeePage)]);
+    await expect(message.first()).toBeVisible();
+    await assertThatTimerIsStopped(employeePage);
 });
 
 test('an employee moves part of an entry of last month and the project shows it', async ({
