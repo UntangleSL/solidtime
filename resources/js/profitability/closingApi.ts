@@ -24,10 +24,12 @@ export interface MonthRow {
     closes_on: string;
     /** `YYYY-MM-DD`, the last day on which hours can move between projects. */
     review_ends_on: string;
-    /** Null without a working week. */
+    /** Null without a working week, or without minimum hours the whole month. */
     available_seconds: number | null;
+    /** The month has days without minimum hours (Phase 10, O-02, O-03). */
+    no_minimum: boolean;
     logged_seconds: number;
-    /** Null without a working week. */
+    /** Null without a working week, or without minimum hours the whole month. */
     missing_seconds: number | null;
 }
 
@@ -151,6 +153,7 @@ export function parseMonthRow(value: unknown): MonthRow | null {
         closes_on: value.closes_on,
         review_ends_on: value.review_ends_on,
         available_seconds: optionalSeconds(value.available_seconds),
+        no_minimum: value.no_minimum === true,
         logged_seconds: logged,
         missing_seconds: optionalSeconds(value.missing_seconds),
     };

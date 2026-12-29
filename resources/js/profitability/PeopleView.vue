@@ -68,6 +68,11 @@ function hasWorkingWeek(row: PeopleViewRow): boolean {
     return row.available_seconds !== null;
 }
 
+/** What to say instead of the available hours: nobody set a week, or there is no minimum (O-05). */
+function noHoursText(row: PeopleViewRow): string {
+    return label(row.no_minimum ? 'common.no_minimum' : 'admin.people.no_working_week');
+}
+
 const kpi = computed(() => {
     const team = meta.value?.team;
     if (!team) return null;
@@ -83,8 +88,11 @@ const kpi = computed(() => {
     };
 });
 
-// Nobody has a working week (or nobody is listed): chargeability cannot be calculated at all.
-const isEmpty = computed(() => hasData.value && !rows.value.some(hasWorkingWeek));
+// Nobody has a working week (or nobody is listed): chargeability cannot be calculated at all. People
+// without minimum hours are listed: there is nothing to set for them.
+const isEmpty = computed(
+    () => hasData.value && !rows.value.some((row) => hasWorkingWeek(row) || row.no_minimum)
+);
 
 const showChart = computed(() => plottedPeople(rows.value).length > 0);
 
@@ -341,9 +349,10 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                         class="flex flex-col items-end gap-0.5 text-sm"
                                         data-testid="profitability-people-no-working-week">
                                         <span class="text-text-secondary">{{
-                                            label('admin.people.no_working_week')
+                                            noHoursText(row)
                                         }}</span>
                                         <Link
+                                            v-if="!row.no_minimum"
                                             :href="settingsHref(row.member_id)"
                                             :class="['text-xs', LINK]"
                                             data-testid="profitability-people-set-in-settings">
@@ -364,7 +373,7 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                     <span
                                         v-if="!hasWorkingWeek(row)"
                                         class="text-sm text-text-secondary">
-                                        {{ label('admin.people.no_working_week') }}
+                                        {{ noHoursText(row) }}
                                     </span>
                                     <div
                                         v-else-if="row.chargeability !== null"

@@ -16,6 +16,8 @@ export interface PeopleViewRow {
     weekly_seconds: number | null;
     /** Null when the person has no working week in force within the range (no denominator). */
     available_seconds: number | null;
+    /** Some day of the range is without minimum hours: no chargeability then (Phase 10, O-03). */
+    no_minimum: boolean;
     absence_seconds: number;
     billable_seconds: number;
     internal_seconds: number;
@@ -86,6 +88,7 @@ export function parsePeopleViewRow(value: unknown): PeopleViewRow | null {
         is_placeholder: value.is_placeholder === true,
         weekly_seconds: nullableNumber(value.weekly_seconds),
         available_seconds: nullableNumber(value.available_seconds),
+        no_minimum: value.no_minimum === true,
         absence_seconds: seconds(value.absence_seconds),
         billable_seconds: seconds(value.billable_seconds),
         internal_seconds: seconds(value.internal_seconds),

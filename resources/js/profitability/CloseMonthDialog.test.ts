@@ -61,6 +61,7 @@ pageProps.workPlanning = {
                 timer_running: 'Your timer is running. Stop it to close the month.',
                 admin_note: 'You are an Owner or Admin.',
                 no_working_week: 'You have no working week.',
+                no_minimum: 'You have no minimum hours.',
                 consequence: 'You can reopen it until :date. Then until :review_date.',
                 consequence_no_review: 'You can reopen it until :date. After that it is final.',
                 keep_open: 'Keep month open',
@@ -212,6 +213,29 @@ describe('CloseMonthDialog', () => {
         expect(dialog.emitted('closed')).toEqual([['2027-01-01']]);
         expect(dialog.emitted('close')).toBeUndefined();
         expect(dialog.emitted('saving')).toEqual([[true], [false]]);
+    });
+
+    it('says there is no minimum instead of available and missing hours, and still closes', async () => {
+        serve(detail({ available_seconds: null, missing_seconds: null, no_minimum: true }));
+        const dialog = mountDialog();
+        await flushPromises();
+        expect(byTestId('profitability-close-month-available')).toHaveLength(0);
+        expect(byTestId('profitability-close-month-missing')).toHaveLength(0);
+        expect(textOf('profitability-close-month-logged')).toBe('152 h');
+        expect(notices()).toEqual(['no_minimum']);
+        expect(textOf('profitability-close-month-notice')).toBe('You have no minimum hours.');
+        confirmButton().click();
+        await flushPromises();
+        expect(dialog.emitted('closed')).toEqual([['2027-01-01']]);
+    });
+
+    it('shows a mixed month as usual', async () => {
+        serve(detail({ no_minimum: true }));
+        mountDialog();
+        await flushPromises();
+        expect(textOf('profitability-close-month-available')).toBe('160 h');
+        expect(textOf('profitability-close-month-missing')).toBe('8 h');
+        expect(notices()).toEqual(['missing_note']);
     });
 
     it('leaves without posting on Keep month open', async () => {

@@ -148,9 +148,20 @@ describe('parseAssignments', () => {
         const payload = parseAssignments(body());
         expect(payload?.data.candidates[0]?.months['2027-04-01']).toEqual({
             available_seconds: null,
+            no_minimum: false,
             assigned_elsewhere_seconds: 3600,
         });
         expect(payload?.data.planned).toEqual({ '2027-03-01': 72000, '2027-04-01': null });
+    });
+
+    it('reads the months without minimum hours of a candidate', () => {
+        const month = { available_seconds: null, no_minimum: true, assigned_elsewhere_seconds: 0 };
+        const payload = parseAssignments(
+            body({
+                candidates: [{ member_id: 'm-1', name: 'Ana', months: { '2027-03-01': month } }],
+            })
+        );
+        expect(payload?.data.candidates[0]?.months['2027-03-01']).toEqual(month);
     });
 
     it('drops malformed rows and values', () => {

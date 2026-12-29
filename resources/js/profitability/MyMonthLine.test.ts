@@ -45,6 +45,7 @@ function row(state: MonthState, overrides: Partial<MonthRow> = {}): MonthRow {
         closes_on: '2027-02-07',
         review_ends_on: '2027-03-02',
         available_seconds: 160 * H,
+        no_minimum: false,
         logged_seconds: 152 * H,
         missing_seconds: 8 * H,
         ...overrides,

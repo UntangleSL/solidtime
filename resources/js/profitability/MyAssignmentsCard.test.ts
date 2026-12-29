@@ -820,6 +820,7 @@ describe('MyAssignmentsCard pace, other projects and current month', () => {
                     pace: { on: 'On pace', behind: ':n h behind', ahead: ':n h ahead' },
                     other_projects: 'Other projects',
                     unassigned: 'Unassigned hours: :h',
+                    no_minimum: 'No minimum hours',
                     month: monthLabels,
                     close: { title: 'Close :month?', keep_open: 'Keep month open' },
                 },
@@ -885,6 +886,35 @@ describe('MyAssignmentsCard pace, other projects and current month', () => {
         expect(currentLine().textContent).not.toContain('Working days completed');
         expect(currentLine().textContent).toContain('Closes by itself on 7 Mar 2027.');
         expect(one('profitability-my-assignments-footer').textContent).not.toContain('0 h');
+    });
+
+    it('says "No minimum hours" in the footer where the unassigned hours would be', async () => {
+        serveMonths({
+            ended: [],
+            assignments: {
+                available_seconds: null,
+                no_minimum: true,
+                elapsed_seconds: null,
+                working_days: 0,
+                elapsed_working_days: 0,
+                other_logged_seconds: 0,
+                unassigned_seconds: null,
+                projects: [project('p-1', 60 * H, 10 * H)],
+            },
+        });
+        mountCard();
+        await flushPromises();
+        expect(text('profitability-my-assignments-no-minimum')).toEqual(['No minimum hours']);
+        expect(text('profitability-my-assignments-assigned')).toEqual(['60 h']);
+        expect(byTestId('profitability-my-assignments-unassigned')).toHaveLength(0);
+    });
+
+    it('keeps the unassigned hours of a mixed month', async () => {
+        serveMonths({ ended: [], assignments: { ...monthFigures, no_minimum: true } });
+        mountCard();
+        await flushPromises();
+        expect(byTestId('profitability-my-assignments-no-minimum')).toHaveLength(0);
+        expect(byTestId('profitability-my-assignments-unassigned')).toHaveLength(1);
     });
 
     it('adds an Other projects row before Total, with its hours in the Logged total', async () => {

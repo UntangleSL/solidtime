@@ -15,6 +15,7 @@ function person(overrides: Partial<PeopleViewRow> = {}): PeopleViewRow {
         is_placeholder: false,
         weekly_seconds: 40 * H,
         available_seconds: 160 * H,
+        no_minimum: false,
         absence_seconds: 0,
         billable_seconds: 109 * H,
         internal_seconds: 51 * H,

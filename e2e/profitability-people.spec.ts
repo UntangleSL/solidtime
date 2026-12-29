@@ -15,7 +15,8 @@ import {
 // person's free hours (PEOP-01, PEOP-02, D-04); an employee sees their assignment on the Dashboard and
 // marks days off (PEOP-03, PEOP-06); the project manager and the employee see hours only, never money
 // (PEOP-05, D-09, D-10); the Owner changes a person's hours from the Occupancy tab through the
-// per-person panel (owner request 2026-12-03).
+// per-person panel (owner request 2026-12-03). Phase 10: the Owner marks a person as having no minimum
+// hours and plans them without a limit, and that person sees it on the Dashboard (FLEX-01, FLEX-02).
 //
 // The test users run in UTC, so the date pickers show UTC months; the server decides the current month
 // in Europe/Madrid. Months sent to the server are computed in Europe/Madrid here; the two only differ
@@ -362,6 +363,94 @@ test('an employee sees the assignment on the Dashboard and marks days off', asyn
     await expect(card.getByTestId('profitability-my-assignments-days-off-count')).toBeVisible();
     await expect(card.getByTestId('profitability-my-assignments-days-off-count')).toContainText(
         'Days off this month'
+    );
+});
+
+test('a person without minimum hours is planned without a limit', async ({
+    page,
+    ctx,
+    employee,
+}) => {
+    // Arrange: nobody set a working week for the employee, so without the mark nothing could be planned
+    const employeeName = await memberName(ctx, employee.memberId);
+    const project = await billableProject(ctx, 'Flexible project', employee.memberId);
+
+    // The Owner marks the employee from Settings; the date is already the first of this month
+    await page.goto(`${PLAYWRIGHT_BASE_URL}/profitability?view=settings`);
+    const personRow = page.locator(
+        `[data-testid="profitability-settings-person-row"][data-member-id="${employee.memberId}"]`
+    );
+    await personRow.getByTestId('profitability-settings-edit-person').click();
+    const dialog = page.getByTestId('profitability-person-dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('No minimum hours').check();
+    await expect(dialog.getByTestId('profitability-work-week-hours')).toHaveCount(0);
+    await expect(dialog.getByTestId('profitability-work-week-target')).toHaveCount(0);
+    const [added] = await Promise.all([
+        page.waitForResponse(
+            (response) =>
+                response.url().endsWith(`/people/${employee.memberId}/work-weeks`) &&
+                response.request().method() === 'POST' &&
+                response.status() === 201
+        ),
+        dialog.getByTestId('profitability-add-work-week').click(),
+    ]);
+    expect(Object.keys(added.request().postDataJSON()).sort()).toEqual([
+        'effective_from',
+        'no_minimum',
+    ]);
+    await expect(dialog.getByTestId('profitability-work-week-row')).toContainText(
+        'No minimum hours'
+    );
+    await page.getByTestId('profitability-person-close').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(personRow).toContainText('No minimum hours');
+
+    // 60 h on the project: no limit is shown and the assignment saves
+    await page.goto(`${PLAYWRIGHT_BASE_URL}/projects/${project.id}`);
+    const card = page.getByTestId('profitability-assignments-card');
+    await expect(card).toBeVisible();
+    await card.getByTestId('profitability-assignments-edit').click();
+    await card.getByRole('button', { name: 'Add person' }).click();
+    await page
+        .getByTestId('profitability-assignments-person-option')
+        .filter({ hasText: employeeName })
+        .click();
+    const row = card.locator(
+        `[data-testid="profitability-assignments-row"][data-member-id="${employee.memberId}"]`
+    );
+    const cell = row.getByTestId('profitability-assignments-cell').first();
+    await cell.fill('60');
+    await cell.press('Tab');
+    await expect(row.getByTestId('profitability-assignments-free').first()).toHaveText(
+        'No minimum hours'
+    );
+    await expect(row.getByTestId('profitability-assignments-cell-error')).toHaveCount(0);
+    const save = card.getByTestId('profitability-assignments-save');
+    await expect(save).toBeEnabled();
+    await Promise.all([
+        page.waitForResponse(
+            (response) =>
+                response.url().includes(`/projects/${project.id}/assignments`) &&
+                response.request().method() === 'PUT' &&
+                response.status() === 204
+        ),
+        save.click(),
+    ]);
+    await expect(page.getByText('Assignments saved.')).toBeVisible();
+
+    // The employee sees the 60 h on the Dashboard, and that nothing is asked of them
+    const employeePage = employee.page;
+    await employeePage.goto(`${PLAYWRIGHT_BASE_URL}/dashboard`);
+    const dashboardCard = employeePage.getByTestId('profitability-my-assignments-card');
+    await expect(
+        dashboardCard
+            .getByTestId('profitability-my-assignments-row')
+            .filter({ hasText: 'Flexible project' })
+            .getByTestId('profitability-my-assignments-assigned')
+    ).toContainText('60');
+    await expect(dashboardCard.getByTestId('profitability-my-assignments-no-minimum')).toHaveText(
+        'No minimum hours'
     );
 });
 

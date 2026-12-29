@@ -25,6 +25,8 @@ export interface AssignmentPerson {
 export interface CandidateMonth {
     /** null = no working week in force (counts as 0 available, D-12). */
     available_seconds: number | null;
+    /** The month has days without minimum hours: no ceiling, never over (Phase 10, O-02, O-03). */
+    no_minimum: boolean;
     /** The person's allocations on every other project for the month. */
     assigned_elsewhere_seconds: number;
 }
@@ -99,6 +101,7 @@ function parseCandidateMonths(value: unknown): Record<string, CandidateMonth> {
         if (!isRecord(entry)) continue;
         months[month] = {
             available_seconds: isNumber(entry.available_seconds) ? entry.available_seconds : null,
+            no_minimum: entry.no_minimum === true,
             assigned_elsewhere_seconds: isNumber(entry.assigned_elsewhere_seconds)
                 ? entry.assigned_elsewhere_seconds
                 : 0,

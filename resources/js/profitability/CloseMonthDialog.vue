@@ -114,7 +114,9 @@ const notices = computed<Notice[]>(() => {
             amber,
         });
     }
-    if (month.available_seconds === null) add('no_working_week');
+    if (month.available_seconds === null) {
+        add(month.no_minimum ? 'no_minimum' : 'no_working_week');
+    }
     if (month.timer_running) add('timer_running', undefined, true);
     if (showsHours(month.missing_seconds)) add('missing_note');
     if (month.without_project.entries.length > 0) {

@@ -103,6 +103,7 @@ function month(overrides: Record<string, unknown> = {}) {
     return {
         month: '2027-03-01',
         available_seconds: 120 * H,
+        no_minimum: false,
         assigned_seconds: 32 * H,
         logged_seconds: 10 * H,
         missing_seconds: null,
@@ -161,6 +162,7 @@ describe('parseOccupancy', () => {
                         {
                             month: '2027-04-01',
                             available_seconds: 120 * H,
+                            no_minimum: false,
                             assigned_seconds: 32 * H,
                             logged_seconds: null,
                             missing_seconds: null,
@@ -205,6 +207,14 @@ describe('parseOccupancy', () => {
         ]);
     });
 
+    it('reads a month without minimum hours', () => {
+        const free = month({ available_seconds: null, no_minimum: true });
+        const parsed = parseOccupancy({
+            data: [{ member_id: 'm-1', name: 'Ana', months: [free] }],
+        });
+        expect(parsed?.data[0]?.months).toEqual([free]);
+    });
+
     it('returns null when data is not a list', () => {
         expect(parseOccupancy(null)).toBeNull();
         expect(parseOccupancy({ data: {} })).toBeNull();
@@ -240,6 +250,7 @@ describe('parseOccupancy', () => {
                     {
                         month: '2027-03-01',
                         available_seconds: null,
+                        no_minimum: false,
                         assigned_seconds: 0,
                         logged_seconds: null,
                         missing_seconds: null,
@@ -303,6 +314,21 @@ describe('assignedShare', () => {
     });
 });
 
+describe('cellStatus without minimum hours', () => {
+    it('has no limit: never over, full, none or a missing working week', () => {
+        const none = { kind: 'no_minimum', seconds: 0 };
+        expect(cellStatus(null, 0, true)).toEqual(none);
+        expect(cellStatus(null, 60 * H, true)).toEqual(none);
+        expect(cellStatus(80 * H, 80 * H, true)).toEqual(none);
+        expect(cellStatus(80 * H, 200 * H, true)).toEqual(none);
+        expect(cellStatus(0, 0, true)).toEqual(none);
+    });
+
+    it('keeps the free hours of the ordinary days of a mixed month', () => {
+        expect(cellStatus(80 * H, 20 * H, true)).toEqual({ kind: 'free', seconds: 60 * H });
+    });
+});
+
 describe('overMonthCount and freeForSort', () => {
     const row: OccupancyRow = {
         member_id: 'm-1',
@@ -319,6 +345,11 @@ describe('overMonthCount and freeForSort', () => {
     it('counts only the months over capacity', () => {
         expect(overMonthCount(row)).toBe(2);
         expect(overMonthCount({ ...row, months: [] })).toBe(0);
+    });
+
+    it('never counts a month with days without minimum hours', () => {
+        const months = row.months.map((cell) => ({ ...cell, no_minimum: true }));
+        expect(overMonthCount({ ...row, months })).toBe(0);
     });
 
     it('counts only the current and coming months once the current one is known', () => {

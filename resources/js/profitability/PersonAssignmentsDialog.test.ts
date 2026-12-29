@@ -40,6 +40,7 @@ const MONTHS = ['2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07
 
 const labels = {
     common: {
+        no_minimum: 'No minimum hours',
         total: 'Total',
         try_again: 'Try again',
         save_error: 'Couldn’t save your changes. Nothing was changed. Try again.',
@@ -403,6 +404,37 @@ describe('PersonAssignmentsDialog', () => {
             'Ana Ruiz has no free hours in Jun 2027.'
         );
         expect(saveButton().disabled).toBe(true);
+    });
+
+    it('has no limit in a month without minimum hours and says so', async () => {
+        const base = payload().data.data.months;
+        await open(
+            payload({
+                months: {
+                    ...base,
+                    // The whole month, and a mixed month whose ordinary days are already used up
+                    '2027-06-01': {
+                        available_seconds: null,
+                        no_minimum: true,
+                        assigned_seconds: 5 * H,
+                    },
+                    '2027-07-01': {
+                        available_seconds: 40 * H,
+                        no_minimum: true,
+                        assigned_seconds: 40 * H,
+                    },
+                },
+            })
+        );
+        await type('Alpha', 'Jun 2027', 200);
+        await type('Alpha', 'Jul 2027', 200);
+        expect(all('profitability-person-assignments-cell-error')).toHaveLength(0);
+        expect(saveButton().disabled).toBe(false);
+        expect(text(total('2027-06-01'))).toBe('205 h No minimum hours');
+        expect(text(available('2027-06-01'))).toBe('No minimum hours');
+        expect(text(total('2027-07-01'))).toBe('240 h No minimum hours');
+        expect(text(available('2027-07-01'))).toBe('40 h');
+        expect(total('2027-07-01')?.querySelector('[role="meter"]')).toBeNull();
     });
 
     it('footer: Total assigned follows typed values with a meter and the red over state; Available', async () => {

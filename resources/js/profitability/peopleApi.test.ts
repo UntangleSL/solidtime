@@ -60,6 +60,7 @@ describe('parsePeopleViewRow', () => {
             is_placeholder: false,
             weekly_seconds: 40 * H,
             available_seconds: 160 * H,
+            no_minimum: false,
             absence_seconds: 8 * H,
             billable_seconds: 112 * H,
             internal_seconds: 40 * H,
@@ -68,6 +69,11 @@ describe('parsePeopleViewRow', () => {
             gap_points: -5,
             status: 'below_target',
         });
+    });
+
+    it('reads a person without minimum hours', () => {
+        const row = parsePeopleViewRow(person({ available_seconds: null, no_minimum: true }));
+        expect(row).toMatchObject({ available_seconds: null, no_minimum: true });
     });
 
     it('keeps the unknown figures of a person without a working week as null, never 0', () => {

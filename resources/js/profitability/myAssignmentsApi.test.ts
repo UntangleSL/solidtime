@@ -44,6 +44,7 @@ describe('parseMyAssignments', () => {
             projects: [project(), project({ project_id: 'p-2', name: 'Beta', color: '#000' })],
             days_off_count: 4,
             available_seconds: 160 * H,
+            no_minimum: false,
             elapsed_seconds: 80 * H,
             working_days: 20,
             elapsed_working_days: 10,
@@ -51,6 +52,13 @@ describe('parseMyAssignments', () => {
             unassigned_seconds: 80 * H,
             meta: { current_month: '2027-03-01', today: '2027-03-15' },
         });
+    });
+
+    it('reads a month without minimum hours', () => {
+        const parsed = parseMyAssignments({
+            data: { month: '2027-03-01', projects: [], available_seconds: null, no_minimum: true },
+        });
+        expect(parsed).toMatchObject({ available_seconds: null, no_minimum: true });
     });
 
     it('keeps absent figures of the month unknown, never 0, and reads absent counts as 0', () => {

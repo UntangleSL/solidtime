@@ -25,8 +25,10 @@ export interface MyAssignments {
     month: string;
     projects: MyAssignmentProject[];
     days_off_count: number;
-    /** Hours of the month the person can work; null without a working week. */
+    /** Hours of the month the person can work; null without a working week or minimum hours. */
     available_seconds: number | null;
+    /** The month has days without minimum hours (Phase 10, O-02, O-03). */
+    no_minimum: boolean;
     /** Available hours of the working days completed so far; null without a working week. */
     elapsed_seconds: number | null;
     working_days: number;
@@ -96,6 +98,7 @@ export function parseMyAssignments(value: unknown): MyAssignments | null {
         ),
         days_off_count: Math.round(seconds(data.days_off_count)),
         available_seconds: optionalSeconds(data.available_seconds),
+        no_minimum: data.no_minimum === true,
         elapsed_seconds: optionalSeconds(data.elapsed_seconds),
         working_days: Math.round(seconds(data.working_days)),
         elapsed_working_days: Math.round(seconds(data.elapsed_working_days)),

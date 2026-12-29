@@ -43,6 +43,7 @@ const H = 3600;
 const labels = {
     tabs: { people: 'People' },
     common: {
+        no_minimum: 'No minimum hours',
         former_member: 'Former member',
         try_again: 'Try again',
         load_error: 'Couldn’t load profitability figures.',
@@ -311,6 +312,35 @@ describe('PeopleView', () => {
             el.getAttribute('data-status')
         );
         expect(statuses).toEqual(['below_target', 'on_track']);
+    });
+
+    it('says "No minimum hours" without the Settings link, also when nobody has a minimum', async () => {
+        share();
+        respond([person({ ...NO_WEEK, no_minimum: true })]);
+        mountView();
+        await settle();
+
+        const cells = Array.from(
+            query('profitability-people-row')?.querySelectorAll('[role="cell"]') ?? []
+        ).map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim());
+        expect(cells[2]).toBe('No minimum hours');
+        expect(cells[6]).toBe('No minimum hours');
+        expect(query('profitability-people-set-in-settings')).toBeNull();
+        expect(query('profitability-people-meter')).toBeNull();
+    });
+
+    it('keeps the available hours of a range with some days without minimum, with no chargeability', async () => {
+        share();
+        respond([
+            person({ no_minimum: true, chargeability: null, gap_points: null, status: null }),
+        ]);
+        mountView();
+        await settle();
+
+        const row = query('profitability-people-row')?.textContent ?? '';
+        expect(row).toContain('160 h');
+        expect(row).toContain('--');
+        expect(row).not.toContain('No minimum hours');
     });
 
     it('links a person without a working week to their Settings dialog', async () => {

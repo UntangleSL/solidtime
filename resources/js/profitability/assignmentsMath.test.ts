@@ -36,6 +36,14 @@ describe('freeSeconds', () => {
         expect(freeSeconds(null, 0, 0)).toBe(0);
         expect(freeSeconds(null, 0, 5 * H)).toBe(-5 * H);
     });
+
+    it('has no limit without minimum hours, and keeps the free hours of a mixed month', () => {
+        expect(freeSeconds(null, 0, 0, true)).toBeNull();
+        expect(freeSeconds(null, 40 * H, 60 * H, true)).toBeNull();
+        expect(freeSeconds(80 * H, 20 * H, 40 * H, true)).toBe(20 * H);
+        expect(freeSeconds(80 * H, 20 * H, 60 * H, true)).toBeNull();
+        expect(freeSeconds(80 * H, 20 * H, 200 * H, true)).toBeNull();
+    });
 });
 
 describe('ceilingSeconds', () => {
@@ -99,6 +107,14 @@ describe('cellError', () => {
         expect(
             cellError({ existing: 0, typed: H, available: 100 * H + 900, elsewhere: 100 * H })
         ).toEqual({ kind: 'no_free', ceilingSeconds: 0 });
+    });
+
+    it('never blocks a month with days without minimum hours, and only then', () => {
+        const raise = { existing: 0, typed: 200 * H, elsewhere: 40 * H };
+        for (const available of [null, 0, 80 * H]) {
+            expect(cellError({ ...raise, available, noMinimum: true })).toBeNull();
+            expect(cellError({ ...raise, available, noMinimum: false })).not.toBeNull();
+        }
     });
 });
 

@@ -38,6 +38,7 @@ const ASSIGNMENTS_URL =
 
 const labels = {
     common: {
+        no_minimum: 'No minimum hours',
         load_error: 'Couldn’t load profitability figures.',
         try_again: 'Try again',
         save_error: 'Couldn’t save your changes. Nothing was changed. Try again.',
@@ -555,6 +556,47 @@ describe('ProjectAssignmentsCard', () => {
         expect(text(query('profitability-assignments-cell-error'))).toBe(
             'Ana Ruiz has no free hours in May 2027.'
         );
+    });
+
+    it('never limits a person without minimum hours and says so under the input', async () => {
+        const months = windowOf('2027-02');
+        const entry = (available: number | null) => ({
+            available_seconds: available,
+            no_minimum: true,
+            assigned_elsewhere_seconds: 0,
+        });
+        await openEditor(
+            payload({
+                candidates: [
+                    {
+                        member_id: 'm-ana',
+                        name: 'Ana Ruiz',
+                        // April is mixed: its ordinary days still count as free hours
+                        months: Object.fromEntries(
+                            months.map((month, index) => [
+                                month,
+                                entry(index === 2 ? 80 * H : null),
+                            ])
+                        ),
+                    },
+                ],
+            })
+        );
+        const caption = (month: string) =>
+            text(
+                cellOf('m-ana', month)?.querySelector(
+                    '[data-testid="profitability-assignments-free"]'
+                )
+            );
+        expect(caption('2027-03-01')).toBe('No minimum hours');
+        expect(caption('2027-04-01')).toBe('80 h free');
+
+        await type('Ana Ruiz', 'Mar 2027', 300);
+        await type('Ana Ruiz', 'Apr 2027', 300);
+        expect(caption('2027-04-01')).toBe('No minimum hours');
+        expect(all('profitability-assignments-cell-error')).toHaveLength(0);
+        expect(document.querySelector('[data-over="true"]')).toBeNull();
+        expect(saveButton().disabled).toBe(false);
     });
 
     it('shows an unchanged over-allocated cell in red without blocking Save', async () => {

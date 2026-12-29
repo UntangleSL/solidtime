@@ -17,8 +17,10 @@ import { isPastMonth } from './monthWindow';
 export interface OccupancyMonth {
     /** `YYYY-MM-01`. */
     month: string;
-    /** Null when the person has no working week in force in the month. */
+    /** Null when the person has no working week in force in the month, or no minimum hours all of it. */
     available_seconds: number | null;
+    /** The month has days without minimum hours: no ceiling, never over (Phase 10, O-02, O-03). */
+    no_minimum: boolean;
     assigned_seconds: number;
     /** Null after the server's current month (future months have no logged line). */
     logged_seconds: number | null;
@@ -143,6 +145,7 @@ function parseMonth(value: unknown): OccupancyMonth | null {
     return {
         month: value.month,
         available_seconds: nullableNumber(value.available_seconds),
+        no_minimum: value.no_minimum === true,
         assigned_seconds: seconds(value.assigned_seconds),
         logged_seconds: nullableNumber(value.logged_seconds),
         missing_seconds: nullableNumber(value.missing_seconds),
@@ -274,7 +277,7 @@ export function useOccupancyQuery(
     });
 }
 
-export type CellStatusKind = 'no_week' | 'none' | 'full' | 'free' | 'over';
+export type CellStatusKind = 'no_week' | 'no_minimum' | 'none' | 'full' | 'free' | 'over';
 
 export interface CellStatus {
     kind: CellStatusKind;
@@ -285,11 +288,17 @@ export interface CellStatus {
 /**
  * The status line of one cell (UI-SPEC Surface 2). Exact seconds, like the server's free-hours check:
  * no working week -> `no_week`; nothing available and nothing assigned -> `none`; assigned above
- * available -> `over`; equal -> `full`; else `free`.
+ * available -> `over`; equal -> `full`; else `free`. A month with days without minimum hours has no limit:
+ * where another month would read no week, none, full or over, it reads `no_minimum` (O-02, O-03).
  */
-export function cellStatus(available: number | null, assigned: number): CellStatus {
-    if (available === null) return { kind: 'no_week', seconds: 0 };
+export function cellStatus(
+    available: number | null,
+    assigned: number,
+    noMinimum = false
+): CellStatus {
     const assignedSeconds = Math.max(0, assigned);
+    if (noMinimum && assignedSeconds >= (available ?? 0)) return { kind: 'no_minimum', seconds: 0 };
+    if (available === null) return { kind: 'no_week', seconds: 0 };
     if (available <= 0 && assignedSeconds === 0) return { kind: 'none', seconds: 0 };
     if (assignedSeconds > available) return { kind: 'over', seconds: assignedSeconds - available };
     if (assignedSeconds === available) return { kind: 'full', seconds: 0 };
@@ -316,13 +325,14 @@ export function pastDeviation(cell: OccupancyMonth): Deviation {
 
 /**
  * How many of the row's months are over capacity (the row flag's `:n`). Past months no longer count:
- * nothing can be reassigned there.
+ * nothing can be reassigned there. Nor do months with days without minimum hours.
  */
 export function overMonthCount(row: OccupancyRow, currentMonth: string | null = null): number {
     return row.months.filter(
         (month) =>
             !hasPassed(month.month, currentMonth) &&
-            cellStatus(month.available_seconds, month.assigned_seconds).kind === 'over'
+            cellStatus(month.available_seconds, month.assigned_seconds, month.no_minimum).kind ===
+                'over'
     ).length;
 }
 

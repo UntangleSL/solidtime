@@ -34,6 +34,7 @@ function row(overrides: Record<string, unknown> = {}) {
         closes_on: '2027-02-07',
         review_ends_on: '2027-03-02',
         available_seconds: 160 * H,
+        no_minimum: false,
         logged_seconds: 152 * H,
         missing_seconds: 8 * H,
         ...overrides,
@@ -45,6 +46,12 @@ beforeEach(() => vi.clearAllMocks());
 describe('parseMonthRow', () => {
     it('reads a month row', () => {
         expect(parseMonthRow(row())).toEqual(row());
+    });
+
+    it('reads a month without minimum hours, and a missing flag as false', () => {
+        const free = row({ available_seconds: null, missing_seconds: null, no_minimum: true });
+        expect(parseMonthRow(free)).toEqual(free);
+        expect(parseMonthRow(row({ no_minimum: undefined }))?.no_minimum).toBe(false);
     });
 
     it('keeps unknown figures null instead of 0', () => {

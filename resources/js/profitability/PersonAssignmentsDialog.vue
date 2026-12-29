@@ -298,6 +298,10 @@ function availableOf(month: string): number | null {
     return monthFigures.value[month]?.available_seconds ?? null;
 }
 
+function hasNoMinimum(month: string): boolean {
+    return monthFigures.value[month]?.no_minimum ?? false;
+}
+
 // Browser errors of every typed cell, visible or not (D-04: only raised cells can be blocked).
 const clientErrors = computed<Record<string, string>>(() => {
     const errors: Record<string, string> = {};
@@ -308,6 +312,7 @@ const clientErrors = computed<Record<string, string>>(() => {
             typed: edit.value,
             available: availableOf(edit.month),
             elsewhere: totalAfter(edit.month) - edit.value,
+            noMinimum: hasNoMinimum(edit.month),
         });
         if (problem === null) continue;
         const params = {
@@ -346,6 +351,8 @@ interface FootCell {
     month: string;
     total: number;
     available: number | null;
+    /** Said instead of the available hours when there are none to show. */
+    noAvailable: string;
     status: CellStatus;
     statusText: string;
     meterText: string;
@@ -361,6 +368,8 @@ function statusText(status: CellStatus): string {
             return label('occupancy.cell.full');
         case 'none':
             return label('occupancy.cell.none');
+        case 'no_minimum':
+            return label('common.no_minimum');
         default:
             return label('occupancy.no_working_week');
     }
@@ -370,12 +379,14 @@ const footCells = computed<FootCell[]>(() =>
     months.value.map((month) => {
         const total = totalAfter(month);
         const available = availableOf(month);
-        const status = cellStatus(available, total);
+        const noMinimum = hasNoMinimum(month);
+        const status = cellStatus(available, total, noMinimum);
         const text = statusText(status);
         return {
             month,
             total,
             available,
+            noAvailable: label(noMinimum ? 'common.no_minimum' : 'occupancy.no_working_week'),
             status,
             statusText: text,
             meterText: label('occupancy.meter_valuetext', {
@@ -867,7 +878,10 @@ const ROW_HEAD = `${CELL} sticky left-0 z-10 bg-default-background flex items-ce
                                                 hours(cell.total)
                                             }}</span>
                                             <AllocationMeter
-                                                v-if="cell.available !== null"
+                                                v-if="
+                                                    cell.available !== null &&
+                                                    cell.status.kind !== 'no_minimum'
+                                                "
                                                 size="sm"
                                                 :value="cell.total"
                                                 :capacity="cell.available"
@@ -906,7 +920,7 @@ const ROW_HEAD = `${CELL} sticky left-0 z-10 bg-default-background flex items-ce
                                         <span
                                             v-if="cell.available === null"
                                             class="text-sm text-text-secondary">
-                                            {{ label('occupancy.no_working_week') }}
+                                            {{ cell.noAvailable }}
                                         </span>
                                         <span v-else>{{ hours(cell.available) }}</span>
                                     </div>

@@ -50,6 +50,7 @@ const MONTHS = ['2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07
 const labels = {
     tabs: { occupancy: 'Occupancy' },
     common: {
+        no_minimum: 'No minimum hours',
         former_member: 'Former member',
         try_again: 'Try again',
         load_error: 'Couldn’t load profitability figures.',
@@ -136,6 +137,7 @@ function share(scope: 'owner' | 'pm' = 'owner') {
 type Cell = {
     month: string;
     available_seconds: number | null;
+    no_minimum?: boolean;
     assigned_seconds: number;
     logged_seconds: number | null;
     missing_seconds: number | null;
@@ -254,6 +256,11 @@ function cell(row: HTMLElement, month: string): HTMLElement {
     );
     if (!found) throw new Error(`no cell ${month}`);
     return found;
+}
+
+/** The lines of a month cell, top to bottom. */
+function cellLines(root: HTMLElement): string[] {
+    return Array.from(root.querySelectorAll('span')).map((line) => clean(line.textContent));
 }
 
 describe('OccupancyView', () => {
@@ -619,6 +626,69 @@ describe('OccupancyView', () => {
         const href = new URL(link?.getAttribute('href') ?? '', 'https://app.example.test');
         expect(href.searchParams.get('view')).toBe('settings');
         expect(href.searchParams.get('member')).toBe('m-7');
+    });
+
+    it('says "No minimum hours" with planned and logged hours: no %, meter, limit or Settings link', async () => {
+        share();
+        const free = { available_seconds: null, no_minimum: true };
+        respond([
+            person({
+                months: months([
+                    { ...free, assigned_seconds: 60 * H, logged_seconds: 12 * H },
+                    { ...free, assigned_seconds: 0 },
+                ]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        const row = query('profitability-occupancy-row') as HTMLElement;
+        const march = cell(row, '2027-03-01');
+        expect(march.getAttribute('data-status')).toBe('no_minimum');
+        expect(cellLines(march)).toEqual(['60 h', 'No minimum hours', 'Logged 12 h']);
+        expect(cellLines(cell(row, '2027-04-01'))).toEqual(['No minimum hours']);
+        expect(query('profitability-allocation-meter', march)).toBeNull();
+        expect(query('profitability-occupancy-set-in-settings')).toBeNull();
+        expect(query('profitability-occupancy-row-flag')).toBeNull();
+    });
+
+    it('shows a mixed month as usual, but never over', async () => {
+        share();
+        const mixed = { available_seconds: 80 * H, no_minimum: true };
+        respond([
+            person({
+                months: months([
+                    { ...mixed, assigned_seconds: 100 * H },
+                    { ...mixed, assigned_seconds: 20 * H },
+                ]),
+            }),
+        ]);
+        mountView();
+        await settle();
+
+        const row = query('profitability-occupancy-row') as HTMLElement;
+        const march = cell(row, '2027-03-01');
+        expect(cellLines(march)).toEqual(['125 % of 80 h', 'No minimum hours', 'Logged 10 h']);
+        expect(query('profitability-allocation-meter', march)).toBeNull();
+        expect(query('profitability-occupancy-over')).toBeNull();
+        expect(query('profitability-occupancy-row-flag')).toBeNull();
+        const april = cell(row, '2027-04-01');
+        expect(text('profitability-occupancy-share', april)).toBe('25 % of 80 h');
+        expect(text('profitability-occupancy-status', april)).toBe('60 h free');
+        expect(query('profitability-allocation-meter', april)).not.toBeNull();
+    });
+
+    it('is not empty when everybody is without minimum hours', async () => {
+        share();
+        respond([
+            person({
+                months: months(MONTHS.map(() => ({ available_seconds: null, no_minimum: true }))),
+            }),
+        ]);
+        mountView();
+        await settle();
+        expect(query('profitability-occupancy-empty')).toBeNull();
+        expect(rowNames()).toEqual(['Ana']);
     });
 
     it('a project manager sees "No working week" without the Settings link', async () => {
@@ -1059,6 +1129,36 @@ describe('OccupancyView', () => {
             expect(query('profitability-occupancy-past', march)).toBeNull();
             expect(query('profitability-occupancy-missing', march)).toBeNull();
             expect(text('profitability-occupancy-logged', march)).toBe('Logged 10 h');
+        });
+
+        it('says "No minimum hours" where missing hours would be', async () => {
+            share();
+            const free = { available_seconds: null, no_minimum: true };
+            respond(
+                [
+                    person({
+                        months: pastMonths(
+                            { ...free, assigned_seconds: 60 * H, logged_seconds: 48 * H },
+                            { available_seconds: 80 * H, no_minimum: true, missing_seconds: 8 * H }
+                        ),
+                    }),
+                ],
+                {},
+                PAST_META
+            );
+            mountView();
+            await settle();
+
+            const row = query('profitability-occupancy-row') as HTMLElement;
+            expect(cellLines(cell(row, '2027-01-01'))).toEqual([
+                '48 h of 60 h',
+                '12 h below plan',
+                'No minimum hours',
+            ]);
+            // A mixed month keeps the missing hours of its ordinary days
+            const mixed = cell(row, '2027-02-01');
+            expect(text('profitability-occupancy-missing', mixed)).toBe('Missing 8 h');
+            expect(query('profitability-occupancy-no-minimum', mixed)).toBeNull();
         });
 
         it('says "As planned" and "No plan", and keeps both lines without a working week', async () => {

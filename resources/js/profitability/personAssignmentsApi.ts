@@ -20,6 +20,8 @@ export { isNotFound };
 export interface PersonMonth {
     /** null = no working week in force (counts as 0 available, D-12). */
     available_seconds: number | null;
+    /** The month has days without minimum hours: no ceiling, never over (Phase 10, O-02, O-03). */
+    no_minimum: boolean;
     /** The person's total on every project, the hidden ones included. */
     assigned_seconds: number;
 }
@@ -102,6 +104,7 @@ function parsePersonMonths(value: unknown): Record<string, PersonMonth> {
         if (!isRecord(entry)) continue;
         months[month] = {
             available_seconds: isNumber(entry.available_seconds) ? entry.available_seconds : null,
+            no_minimum: entry.no_minimum === true,
             assigned_seconds: isNumber(entry.assigned_seconds) ? entry.assigned_seconds : 0,
         };
     }

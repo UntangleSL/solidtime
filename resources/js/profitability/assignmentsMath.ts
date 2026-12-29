@@ -24,13 +24,17 @@ export function planCheck(assignedSeconds: number, plannedSeconds: number | null
 /**
  * The person's free time for the month with `typed` on this project: available minus the hours on
  * other projects minus the value typed. Negative = over. No working week (null) counts as 0 (D-12).
+ * Null in a month with days without minimum hours once its available hours are used up (or it has
+ * none): that month has no limit, so there is no figure to show (Phase 10, O-02, O-03).
  */
 export function freeSeconds(
     availableSeconds: number | null,
     elsewhereSeconds: number,
-    typedSeconds: number
-): number {
-    return (availableSeconds ?? 0) - elsewhereSeconds - typedSeconds;
+    typedSeconds: number,
+    noMinimum = false
+): number | null {
+    const free = (availableSeconds ?? 0) - elsewhereSeconds - typedSeconds;
+    return noMinimum && free <= 0 ? null : free;
 }
 
 /** The free time offered in "Assign :free or less": never negative, floored to the input step. */
@@ -50,6 +54,8 @@ export interface CellRuleInput {
     typed: number;
     available: number | null;
     elsewhere: number;
+    /** The person has no minimum hours on some day of the month: anything is allowed. */
+    noMinimum?: boolean;
 }
 
 export interface CellError {
@@ -59,11 +65,13 @@ export interface CellError {
 
 /**
  * The over-allocation error of one cell, or null. Keeping or lowering is always allowed, even when the
- * month is already over (D-04); a raise must fit in exact seconds, as on the server. The message names
- * the floored ceiling, or "no free hours" when the ceiling is 0.
+ * month is already over (D-04); a raise must fit in exact seconds, as on the server. A month with days
+ * without minimum hours has no ceiling. The message names the floored ceiling, or "no free hours" when
+ * the ceiling is 0.
  */
 export function cellError(cell: CellRuleInput): CellError | null {
     const allowed =
+        cell.noMinimum ||
         !isRaised(cell.existing, cell.typed) ||
         cell.elsewhere + cell.typed <= (cell.available ?? 0);
     if (allowed) return null;

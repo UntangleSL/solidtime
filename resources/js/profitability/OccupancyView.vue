@@ -213,6 +213,7 @@ function cellOf(row: OccupancyRow, month: string): OccupancyMonth {
         row.months.find((cell) => monthKey(cell.month) === monthKey(month)) ?? {
             month,
             available_seconds: null,
+            no_minimum: false,
             assigned_seconds: 0,
             logged_seconds: null,
             missing_seconds: null,
@@ -221,7 +222,7 @@ function cellOf(row: OccupancyRow, month: string): OccupancyMonth {
 }
 
 function statusOf(cell: OccupancyMonth): CellStatus {
-    return cellStatus(cell.available_seconds, cell.assigned_seconds);
+    return cellStatus(cell.available_seconds, cell.assigned_seconds, cell.no_minimum);
 }
 
 function statusText(status: CellStatus): string {
@@ -234,6 +235,8 @@ function statusText(status: CellStatus): string {
             return label('occupancy.cell.full');
         case 'none':
             return label('occupancy.cell.none');
+        case 'no_minimum':
+            return label('common.no_minimum');
         default:
             return label('occupancy.no_working_week');
     }
@@ -257,6 +260,8 @@ interface PastFigures {
     deviation: string;
     /** Only above zero. */
     missing: string | null;
+    /** Says why nothing is missing when the person had no minimum hours all month. */
+    noMinimum: string | null;
 }
 
 function deviationText({ kind, seconds }: Deviation): string {
@@ -269,7 +274,8 @@ function pastFigures(
     assigned: number,
     logged: number,
     deviation: Deviation,
-    missing: number | null
+    missing: number | null,
+    noMinimum = false
 ): PastFigures {
     const planned = assigned > 0;
     return {
@@ -284,6 +290,7 @@ function pastFigures(
             missing !== null && showsHours(missing)
                 ? label('occupancy.cell.missing', { n: hoursNumber(missing) })
                 : null,
+        noMinimum: noMinimum ? label('common.no_minimum') : null,
     };
 }
 
@@ -306,8 +313,8 @@ interface OccupancyCell {
     past: PastFigures | null;
     /** The assigned share of the available hours; null when nothing is available. */
     share: string | null;
-    assigned: string;
-    available: string;
+    /** The assigned hours when there is no share to show; null without any. */
+    planned: string | null;
     assignedSeconds: number;
     availableSeconds: number;
     status: CellStatus;
@@ -323,6 +330,18 @@ interface OccupancyTableRow {
     overMonths: number;
 }
 
+/** "12 h of 0 h", or just the hours without minimum hours. */
+function plannedText(cell: OccupancyMonth): string | null {
+    if (cell.assigned_seconds <= 0) return null;
+    const assigned = hours(cell.assigned_seconds);
+    return cell.no_minimum
+        ? assigned
+        : label('occupancy.cell.assigned_of', {
+              assigned,
+              available: hours(cell.available_seconds ?? 0),
+          });
+}
+
 function buildCell(row: OccupancyRow, month: string): OccupancyCell {
     const cell = cellOf(row, month);
     const status = statusOf(cell);
@@ -333,12 +352,12 @@ function buildCell(row: OccupancyRow, month: string): OccupancyCell {
                   cell.assigned_seconds,
                   cell.logged_seconds ?? 0,
                   pastDeviation(cell),
-                  cell.missing_seconds
+                  cell.missing_seconds,
+                  cell.no_minimum && cell.available_seconds === null
               )
             : null,
         share: shareText(cell.available_seconds, cell.assigned_seconds),
-        assigned: hours(cell.assigned_seconds),
-        available: hours(cell.available_seconds ?? 0),
+        planned: plannedText(cell),
         assignedSeconds: cell.assigned_seconds,
         availableSeconds: cell.available_seconds ?? 0,
         status,
@@ -447,11 +466,14 @@ const visibleRows = computed<OccupancyRow[]>(() => {
     return sortRows(matching, activeSort.value, currentMonth.value);
 });
 
-// Nobody listed has a working week in any visible month: no available hours to show at all.
+// Nobody listed has a working week in any visible month: no available hours to show at all. People
+// without minimum hours are shown: there is nothing to set for them.
 const isEmpty = computed(
     () =>
         hasData.value &&
-        !rows.value.some((row) => row.months.some((cell) => cell.available_seconds !== null))
+        !rows.value.some((row) =>
+            row.months.some((cell) => cell.available_seconds !== null || cell.no_minimum)
+        )
 );
 
 const filterEmpty = computed(() => filterText.value !== '' && visibleRows.value.length === 0);
@@ -542,6 +564,12 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                     data-testid="profitability-occupancy-missing">
                     <TriangleAlert class="size-3.5 shrink-0" aria-hidden="true" />
                     <span>{{ figures.missing }}</span>
+                </span>
+                <span
+                    v-if="figures.noMinimum"
+                    class="text-xs text-text-secondary"
+                    data-testid="profitability-occupancy-no-minimum">
+                    {{ figures.noMinimum }}
                 </span>
             </div>
         </DefinePastLines>
@@ -945,17 +973,13 @@ const teleportTo = computed(() => toolbarTarget?.value ?? null);
                                                     {{ cell.share }}
                                                 </span>
                                                 <span
-                                                    v-else-if="cell.assignedSeconds > 0"
+                                                    v-else-if="cell.planned"
                                                     class="text-base text-text-primary"
                                                     data-testid="profitability-occupancy-share">
-                                                    {{
-                                                        label('occupancy.cell.assigned_of', {
-                                                            assigned: cell.assigned,
-                                                            available: cell.available,
-                                                        })
-                                                    }}
+                                                    {{ cell.planned }}
                                                 </span>
                                                 <AllocationMeter
+                                                    v-if="cell.status.kind !== 'no_minimum'"
                                                     size="sm"
                                                     :value="cell.assignedSeconds"
                                                     :capacity="cell.availableSeconds"

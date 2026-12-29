@@ -27,6 +27,8 @@ export interface ReviewPerson {
     closed: boolean;
     /** The person's working time, only for the current month and with a working week. */
     available_seconds: number | null;
+    /** The month has days without minimum hours (Phase 10, O-02, O-03). */
+    no_minimum: boolean;
     elapsed_seconds: number | null;
 }
 
@@ -110,6 +112,7 @@ function parsePerson(value: unknown): ReviewPerson | null {
         logged_seconds: value.logged_seconds,
         closed: value.closed === true,
         available_seconds: numberOrNull(value.available_seconds),
+        no_minimum: value.no_minimum === true,
         elapsed_seconds: numberOrNull(value.elapsed_seconds),
     };
 }

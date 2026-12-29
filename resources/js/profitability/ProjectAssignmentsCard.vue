@@ -273,19 +273,25 @@ function availabilityOf(memberId: string, month: string): CandidateMonth {
     return (
         availability.value[cellKey(memberId, month)] ?? {
             available_seconds: null,
+            no_minimum: false,
             assigned_elsewhere_seconds: 0,
         }
     );
 }
 
-/** The live free-hours caption under an input: "{n} h free" or, below zero, "{n} h over". */
+/**
+ * The live free-hours caption under an input: "{n} h free" or, below zero, "{n} h over". A person without
+ * minimum hours has no limit, and the caption says so instead.
+ */
 function freeCaption(row: GridRow, month: string): { over: boolean; text: string } {
     const info = availabilityOf(row.member_id, month);
     const free = freeSeconds(
         info.available_seconds,
         info.assigned_elsewhere_seconds,
-        displaySeconds(row, month)
+        displaySeconds(row, month),
+        info.no_minimum
     );
+    if (free === null) return { over: false, text: label('common.no_minimum') };
     return free < 0
         ? { over: true, text: label('assignments.over', { n: hoursNumber(free) }) }
         : { over: false, text: label('assignments.free', { n: hoursNumber(free) }) };
@@ -302,6 +308,7 @@ const clientErrors = computed<Record<string, string>>(() => {
             typed: edit.value,
             available: info.available_seconds,
             elsewhere: info.assigned_elsewhere_seconds,
+            noMinimum: info.no_minimum,
         });
         if (problem === null) continue;
         const params = {

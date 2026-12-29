@@ -80,11 +80,18 @@ function unprocessable(errors: Record<string, string[]>) {
 }
 
 describe('parsePersonAssignments', () => {
+    it('reads the months without minimum hours', () => {
+        const month = { available_seconds: null, no_minimum: true, assigned_seconds: 3600 };
+        const parsed = parsePersonAssignments(body({ months: { '2027-03-01': month } }));
+        expect(parsed?.data.months['2027-03-01']).toEqual(month);
+    });
+
     it('parses the whole payload, keeping null availability', () => {
         const parsed = parsePersonAssignments(body());
         expect(parsed?.data.name).toBe('Ana Ruiz');
         expect(parsed?.data.months['2027-04-01']).toEqual({
             available_seconds: null,
+            no_minimum: false,
             assigned_seconds: 0,
         });
         expect(parsed?.data.projects).toEqual([

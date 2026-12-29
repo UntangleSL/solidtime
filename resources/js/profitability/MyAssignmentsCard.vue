@@ -60,6 +60,10 @@ const projects = computed(() => assignments.value?.projects ?? []);
 const otherLogged = computed(() => assignments.value?.other_logged_seconds ?? 0);
 const total = computed(() => totals(projects.value, otherLogged.value));
 const unassigned = computed(() => assignments.value?.unassigned_seconds ?? null);
+// The whole month without minimum hours: the footer says so where the unassigned hours would be.
+const noMinimum = computed(
+    () => assignments.value?.no_minimum === true && assignments.value.available_seconds === null
+);
 // An em dash: the other projects have no assigned or remaining hours.
 const NONE = '—';
 
@@ -471,6 +475,12 @@ async function reopen(month: string) {
                                                 h: hours(unassigned),
                                             })
                                         }}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                </template>
+                                <template v-else-if="noMinimum">
+                                    <span data-testid="profitability-my-assignments-no-minimum">
+                                        {{ label('my_assignments.no_minimum') }}
                                     </span>
                                     <span aria-hidden="true">·</span>
                                 </template>
