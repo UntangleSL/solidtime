@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 10
 current_phase_name: People, Groups and No Minimum Hours
-status: ready_to_execute
-stopped_at: Phase 10 planned (5 plans); waiting for the owner go-ahead to build
+status: executing
+stopped_at: Phase 10 built (10-01 to 10-04); CI, deploy and first preview pending (10-05)
 last_updated: "2026-12-01T15:45:49.924Z"
 last_activity: 2026-12-29
-last_activity_desc: Phase 10 planned
+last_activity_desc: Phase 10 built
 state_head: af74b7b5da3175453d3a1f4b91ea296fe8024994
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 141
-  completed_plans: 136
+  completed_plans: 140
   percent: 96
 ---
 
@@ -30,9 +30,9 @@ See: .planning/PROJECT.md (updated 2026-10-19)
 ## Current Position
 
 Phase: 10 — People, Groups and No Minimum Hours
-Plan: 0 of 5 built
-Status: planned, waiting for the owner go-ahead (Phase 9.1 is deployed, sha-268cd34, owner UAT pending)
-Last activity: 2026-12-29 — Phase 10 planned
+Plan: 4 of 5 built
+Status: built, CI and deploy pending (Phase 9.1 is deployed, sha-268cd34, owner UAT pending)
+Last activity: 2026-12-29 — Phase 10 built
 
 Progress: [██████████] 96%
 

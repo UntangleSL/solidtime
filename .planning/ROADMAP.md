@@ -559,14 +559,14 @@ Plans:
 
 Plans:
 **Wave 1**
-- [ ] 10-01-PLAN.md — People without minimum hours: the dated mark, planning without a limit and every figure (FLEX-01, FLEX-02, FLEX-03)
+- [x] 10-01-PLAN.md — People without minimum hours: the dated mark, planning without a limit and every figure (FLEX-01, FLEX-02, FLEX-03)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 10-02-PLAN.md — No minimum hours on screen, with a browser proof (FLEX-01, FLEX-02, FLEX-03)
-- [ ] 10-03-PLAN.md — HR app: read, decide and apply people, hours, holidays and absences, every hour (USER-01, USER-02, USER-03, HRIS-01, HRIS-02)
+- [x] 10-02-PLAN.md — No minimum hours on screen, with a browser proof (FLEX-01, FLEX-02, FLEX-03)
+- [x] 10-03-PLAN.md — HR app: read, decide and apply people, hours, holidays and absences, every hour (USER-01, USER-02, USER-03, HRIS-01, HRIS-02)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 10-04-PLAN.md — HR card with preview, and read-only data (USER-01, USER-03, HRIS-01, HRIS-03)
+- [x] 10-04-PLAN.md — HR card with preview, and read-only data (USER-01, USER-03, HRIS-01, HRIS-03)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 10-05-PLAN.md — Ledger, owner note, deploy and the owner's first preview (USER-01..03, FLEX-01..03)

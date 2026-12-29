@@ -645,7 +645,7 @@ No core file is edited. Everything sits in paths that belong to the fork; `confi
 | Path | Phase 10 content |
 | --- | --- |
 | `config/hr.php` | Address and read key of the HR app, from `HR_API_URL` and `HR_API_TOKEN`. |
-| `app/Profitability/` | The `Hr/` client, rules and sync service, the hourly `profitability:sync-hr` command, the `hr_people` and `hr_syncs` tables, the `no_minimum` and `from_hr` columns and the `routes/hr.php` routes. |
+| `app/Profitability/` | The `Hr/` client, rules and sync service, the hourly `profitability:sync-hr` command, the `hr_people` and `hr_syncs` tables, the `no_minimum` and `from_hr` columns and the `app/Profitability/routes/hr.php` routes. |
 | `app/Microsoft365/Auth/MicrosoftUserProvisioner.php` | `create()`, shared by the first Microsoft sign-in and the HR sync. |
 | `resources/js/profitability/` | The HR app card, the "No minimum hours" option and texts, and the read-only states of what the HR app owns. |
 | `tests/Feature/Profitability/` and `tests/Unit/Profitability/` | Tests of the sync, its rules, its client and the access matrix rows. |
