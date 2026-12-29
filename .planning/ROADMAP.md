@@ -35,6 +35,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 8: Project Hour Budgets & Profitability** - Each project carries its contract terms (hours and EUR, renewing); billable time consumes them; profitability by project, client and month with projection to close; team chargeability
 - [x] **Phase 9: People Assignment & Occupancy** - People assigned to projects with planned hours per month, occupancy, holiday calendars and days off; employees see their assignment
 - [x] **Phase 9.1: Way of Working (Plan vs Actual)** (INSERTED) - People close their month, a longer project review where they can still move hours between projects, "Missing hours", and plan vs actual with pace for each role
+- [ ] **Phase 10: People, Groups and No Minimum Hours** - People and roles come from the Microsoft 365 groups, with a preview before applying; interns, freelancers and externals can be planned and report without minimum hours
 
 ## Phase Details
 
@@ -542,10 +543,36 @@ Plans:
 **Wave 6** *(blocked on Wave 5 completion)*
 - [x] 09.1-09-PLAN.md — Browser proofs, merge ledger and a one-page owner note in Spanish (WORK-01..07; P-01)
 
+### Phase 10: People, Groups and No Minimum Hours
+
+**Goal**: As Untangle, I want the team already in solidtime with the role of their Microsoft 365 group, and people without minimum hours treated as such, so that nobody is set up by hand and nobody gets false warnings.
+**Depends on**: Phase 9.1
+**Requirements**: USER-01, USER-02, USER-03, FLEX-01, FLEX-02, FLEX-03
+**Success Criteria** (what must be TRUE):
+  1. Owner/Admin choose a role per Microsoft 365 group, see who would be created, changed or skipped, and apply it; a person created this way signs in with Microsoft into that same user.
+  2. Every day group changes are applied; the Owner and people who never came from a group are not changed, and leaving every group gives Employee without removing anybody or any hour.
+  3. If Microsoft fails, the permission is missing or a group disappears or empties, nothing changes and the card says why.
+  4. Owner/Admin mark a person as having no minimum hours from a date; from then on no missing hours, no over-allocation warning and no "working week not set" appear for them.
+  5. A project manager plans hours for such a person without a limit, and plan is compared with what they report.
+
+**Plans**: 5 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — People without minimum hours: the dated mark, planning without a limit and every figure (FLEX-01, FLEX-02, FLEX-03)
+- [ ] 10-03-PLAN.md — Microsoft 365 groups: read, decide and apply, plus the daily check (USER-01, USER-02, USER-03)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — No minimum hours on screen, with a browser proof (FLEX-01, FLEX-02, FLEX-03)
+- [ ] 10-04-PLAN.md — Groups card with preview, and the guide to grant the permission (USER-01, USER-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-05-PLAN.md — Ledger, owner note, deploy and the owner's first preview (USER-01..03, FLEX-01..03)
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both depend only on Phase 3) → 4 → 5 and 6 (parallel, both depend only on Phase 4) → 7 → 8 → 9 → 9.1
+Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both depend only on Phase 3) → 4 → 5 and 6 (parallel, both depend only on Phase 4) → 7 → 8 → 9 → 9.1 → 10
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -561,3 +588,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 8. Project Hour Budgets & Profitability | 20/20 | Complete (owner UAT pending) | 2026-11-27 |
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
 | 9.1 Way of Working (Plan vs Actual) | 9/9 | Complete (owner UAT pending) | 2026-12-29 |
+| 10. People, Groups and No Minimum Hours | 0/5 | Planned | - |

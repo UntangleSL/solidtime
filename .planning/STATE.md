@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 09.1
-current_phase_name: Way of Working (Plan vs Actual)
-status: executing
-stopped_at: Phase 9.1 complete and deployed (sha-268cd34); CI green; owner UAT pending
+current_phase: 10
+current_phase_name: People, Groups and No Minimum Hours
+status: ready_to_execute
+stopped_at: Phase 10 planned (5 plans); waiting for the owner go-ahead to build
 last_updated: "2026-12-01T15:45:49.924Z"
 last_activity: 2026-12-29
-last_activity_desc: Phase 9.1 deployed to time.untangle.es (sha-268cd34)
+last_activity_desc: Phase 10 planned
 state_head: af74b7b5da3175453d3a1f4b91ea296fe8024994
 progress:
-  total_phases: 11
+  total_phases: 12
   completed_phases: 11
-  total_plans: 136
+  total_plans: 141
   completed_plans: 136
-  percent: 100
+  percent: 96
 ---
 
 Total Phases: 5
@@ -25,16 +25,16 @@ Total Phases: 5
 See: .planning/PROJECT.md (updated 2026-10-19)
 
 **Core value:** A user opens the solidtime calendar and their Outlook meetings are already there, so logging meeting time to the right project takes one click instead of re-typing it from Outlook.
-**Current focus:** Phase 9.1 deployed; owner UAT of Phases 7, 8, 9 and 9.1 pending
+**Current focus:** Phase 10 planned, waiting for the go-ahead; owner UAT of Phases 7, 8, 9 and 9.1 pending
 
 ## Current Position
 
-Phase: 09.1 — Way of Working (Plan vs Actual)
-Plan: 9 of 9 built
-Status: complete and deployed (sha-268cd34), owner UAT pending
-Last activity: 2026-12-29 — Phase 9.1 deployed; migration 2026_12_29_000001 ran, health check and login fine
+Phase: 10 — People, Groups and No Minimum Hours
+Plan: 0 of 5 built
+Status: planned, waiting for the owner go-ahead (Phase 9.1 is deployed, sha-268cd34, owner UAT pending)
+Last activity: 2026-12-29 — Phase 10 planned
 
-Progress: [██████████] 100%
+Progress: [██████████] 96%
 
 ## Performance Metrics
 

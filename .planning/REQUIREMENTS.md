@@ -139,6 +139,17 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 - [x] **WORK-06**: An employee sees on their Dashboard, per project, pace by elapsed working days and their unassigned hours; exceeding an assignment is shown, never blocked
 - [x] **WORK-07**: The Occupancy tab shows assigned % per person, team average, unassigned hours and past plan vs actual deviation
 
+### People, Groups and No Minimum Hours (USER, FLEX)
+
+Defined 2026-12-29 (Phase 10, owner).
+
+- [ ] **USER-01**: People of the Microsoft 365 groups chosen by Owner/Admin exist in solidtime before their first sign-in, with the role chosen for their group (the highest when they are in several); nothing is applied before Owner/Admin sees the list of changes
+- [ ] **USER-02**: Later group changes reach solidtime by themselves every day; someone who leaves every group goes back to Employee, and nobody is removed nor any hour touched
+- [ ] **USER-03**: When Microsoft does not answer completely or a group disappears, nothing changes; Owner/Admin see why, and which people were skipped and for what reason
+- [ ] **FLEX-01**: Interns, freelancers and other externals can have no minimum hours: they log time or not, and never get missing hours
+- [ ] **FLEX-02**: A project manager can plan hours for them without a limit; without a plan, only what they report counts
+- [ ] **FLEX-03**: Owner/Admin mark from which date a person has no minimum hours; it is shown as such, not as "working week not set"
+
 ## v2 Requirements
 
 ### Productivity
@@ -154,18 +165,11 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 - **SYNC2-01**: Background periodic sync or Graph webhooks for near-real-time updates
 - **SYNC2-02**: Additional/shared calendars beyond the primary calendar
 
-### People from the HR app and Microsoft 365 (draft, owner request 2026-12-29, not discussed yet)
+### People data from the HR app (draft, owner request 2026-12-29, not discussed yet)
 
 - **HRIS-01**: Working week, holiday calendars and approved absences of each person are read from the HR app, which is their single source; in solidtime they become read-only
 - **HRIS-02**: A change or cancellation in the HR app reaches solidtime without manual work, and an outage of the HR app never deletes data already received
-- **HRIS-03**: People of the Microsoft 365 operation groups are created in solidtime before their first sign-in, with the role that matches their group; leaving the groups removes access and keeps their hours
-- **HRIS-04**: Owner/Admin see which people could not be matched between the HR app, Microsoft 365 and solidtime
-
-### People without minimum hours (draft, owner decision 2026-12-29)
-
-- **FLEX-01**: Interns, freelancers and other externals have no minimum hours: they may log time or not, and never get missing hours or reminders to log them
-- **FLEX-02**: A project manager can plan hours for them on a project; without a plan, only what they report counts (today a person without a working week cannot be given planned hours)
-- **FLEX-03**: Owner/Admin mark who has no minimum hours; they are not reported as "working week not set"
+- **HRIS-03**: Owner/Admin see which people could not be matched between the HR app and solidtime
 
 ### Reminders (draft, owner decisions 2026-12-29)
 
@@ -267,12 +271,18 @@ Defined 2026-12-01 (Phase 9 discussion, owner).
 | WORK-05 | Phase 9.1 | Complete |
 | WORK-06 | Phase 9.1 | Complete |
 | WORK-07 | Phase 9.1 | Complete |
+| USER-01 | Phase 10 | Pending |
+| USER-02 | Phase 10 | Pending |
+| USER-03 | Phase 10 | Pending |
+| FLEX-01 | Phase 10 | Pending |
+| FLEX-02 | Phase 10 | Pending |
+| FLEX-03 | Phase 10 | Pending |
 
 **Coverage:**
-- v1 requirements: 45 total
-- Mapped to phases: 45
+- v1 requirements: 78 total
+- Mapped to phases: 78
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-10-19*
-*Last updated: 2026-12-29 (drafts added to v2: HRIS-01..04, FLEX-01..03, REMI-01..05)*
+*Last updated: 2026-12-29 (Phase 10 defined: USER-01..03, FLEX-01..03; drafts HRIS and REMI in v2)*
