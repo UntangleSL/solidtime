@@ -450,7 +450,22 @@ function close() {
                         <FieldLegend variant="legend" class="mb-0 text-text-primary">
                             {{ label('days_off.legend') }}
                         </FieldLegend>
-                        <div class="flex flex-wrap items-end gap-3">
+                        <p
+                            v-if="payload.hr_url"
+                            class="text-sm text-text-secondary"
+                            data-testid="profitability-days-off-from-hr">
+                            {{
+                                label(isAdmin ? 'days_off.from_hr_admin' : 'days_off.from_hr_self')
+                            }}
+                            <a
+                                :href="payload.hr_url"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="underline text-text-primary">
+                                {{ label('days_off.open_hr') }}
+                            </a>
+                        </p>
+                        <div v-else class="flex flex-wrap items-end gap-3">
                             <div class="grid gap-1.5 w-44">
                                 <FieldLabel class="text-xs text-text-secondary">
                                     {{ label('days_off.from') }}
@@ -493,7 +508,7 @@ function close() {
                                 </p>
                             </div>
                         </div>
-                        <FieldDescription class="text-text-secondary">
+                        <FieldDescription v-if="!payload.hr_url" class="text-text-secondary">
                             {{ label(isAdmin ? 'days_off.helper_admin' : 'days_off.helper_self') }}
                         </FieldDescription>
                         <p
@@ -548,7 +563,7 @@ function close() {
                                     </Tooltip>
                                 </TooltipProvider>
                                 <Button
-                                    v-else
+                                    v-else-if="!row.source.from_hr"
                                     variant="ghost"
                                     size="icon"
                                     type="button"

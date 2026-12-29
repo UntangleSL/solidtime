@@ -19,6 +19,8 @@ export interface DaysOffRange {
     working_days: number;
     /** A closed month fixes the range; the server never says so to an Owner or Admin. */
     locked: boolean;
+    /** True when it came from the HR app: it can't be removed here. */
+    from_hr?: boolean;
 }
 
 /** An Admin's "Extra days off" override as the employee sees it: no id, never the note. */
@@ -41,6 +43,8 @@ export interface DaysOffPayload {
     /** Self mode only; the admin payload has none (the Admin sees them as overrides). */
     admin_days_off: AdminDaysOffRange[];
     holidays: DaysOffHoliday[];
+    /** Where this person's days off are kept when it is not here; absent otherwise. */
+    hr_url?: string;
     meta: { year: number; today: string; current_month: string };
 }
 
@@ -120,6 +124,7 @@ export function parseDaysOffRange(value: unknown): DaysOffRange | null {
         ends_on: value.ends_on.slice(0, 10),
         working_days: workingDays(value.working_days),
         locked: value.locked === true,
+        ...(value.from_hr === true ? { from_hr: true } : {}),
     };
 }
 
@@ -161,6 +166,9 @@ export function parseDaysOff(value: unknown): DaysOffPayload | null {
         days_off: ascending(list(data.days_off, parseDaysOffRange)),
         admin_days_off: ascending(list(data.admin_days_off, parseAdminRange)),
         holidays: list(data.holidays, parseHoliday).sort((a, b) => a.date.localeCompare(b.date)),
+        ...(isString(data.hr_url) && data.hr_url.startsWith('https://')
+            ? { hr_url: data.hr_url }
+            : {}),
         meta: {
             year: yearOf(meta.year, Number(today.slice(0, 4))),
             today,

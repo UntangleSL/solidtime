@@ -19,6 +19,8 @@ export interface CalendarRow {
     name: string;
     holidays_count: number;
     people_count: number;
+    /** True when the calendar is kept in the HR app: read-only here. */
+    from_hr?: boolean;
 }
 
 export interface CalendarHoliday {
@@ -33,6 +35,7 @@ export interface CalendarDetail {
     id: string;
     name: string;
     people_count: number;
+    from_hr?: boolean;
     /** Ascending by date. */
     holidays: CalendarHoliday[];
 }
@@ -86,6 +89,7 @@ export function parseCalendarRow(value: unknown): CalendarRow | null {
         name: value.name,
         holidays_count: count(value.holidays_count),
         people_count: count(value.people_count),
+        ...(value.from_hr === true ? { from_hr: true } : {}),
     };
 }
 
@@ -135,6 +139,7 @@ export function parseCalendarDetail(value: unknown): CalendarDetail | null {
         id: data.id,
         name: data.name,
         people_count: count(data.people_count),
+        ...(data.from_hr === true ? { from_hr: true } : {}),
         holidays: list(data.holidays, parseHoliday).sort(byDate),
     };
 }

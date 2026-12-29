@@ -2,6 +2,7 @@
 import AbsenceProjectsCard from './AbsenceProjectsCard.vue';
 import ClosingSettingsCard from './ClosingSettingsCard.vue';
 import HolidayCalendarsCard from './HolidayCalendarsCard.vue';
+import HrSyncCard from './HrSyncCard.vue';
 import ManagersSettingsCard from './ManagersSettingsCard.vue';
 import PeopleSettingsCard from './PeopleSettingsCard.vue';
 
@@ -15,6 +16,7 @@ import PeopleSettingsCard from './PeopleSettingsCard.vue';
 
 <template>
     <div data-testid="profitability-settings-view" class="space-y-6">
+        <HrSyncCard />
         <PeopleSettingsCard />
         <HolidayCalendarsCard />
         <ManagersSettingsCard />

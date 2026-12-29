@@ -260,7 +260,13 @@ const CELL = 'py-1.5 pr-3 border-t border-row-separator text-sm text-text-primar
                     </SecondaryButton>
                 </div>
                 <div v-else class="space-y-6">
-                    <div class="grid gap-1.5">
+                    <p
+                        v-if="calendar.from_hr"
+                        class="text-sm text-text-secondary"
+                        data-testid="profitability-calendar-dialog-from-hr">
+                        {{ label('admin.hr.calendar_read_only') }}
+                    </p>
+                    <div v-else class="grid gap-1.5">
                         <FieldLabel
                             for="profitability-calendar-rename"
                             class="text-xs text-text-secondary">
@@ -314,7 +320,7 @@ const CELL = 'py-1.5 pr-3 border-t border-row-separator text-sm text-text-primar
                             </Select>
                         </div>
 
-                        <div class="flex flex-wrap items-end gap-3">
+                        <div v-if="!calendar.from_hr" class="flex flex-wrap items-end gap-3">
                             <div class="grid gap-1.5 w-44">
                                 <FieldLabel class="text-xs text-text-secondary">
                                     {{ label('admin.calendars.date') }}
@@ -349,7 +355,7 @@ const CELL = 'py-1.5 pr-3 border-t border-row-separator text-sm text-text-primar
                         <FieldError v-if="addError" data-testid="profitability-holiday-error">
                             {{ addError }}
                         </FieldError>
-                        <FieldDescription class="text-text-secondary">
+                        <FieldDescription v-if="!calendar.from_hr" class="text-text-secondary">
                             {{ label('admin.calendars.add_helper') }}
                         </FieldDescription>
 
@@ -412,6 +418,7 @@ const CELL = 'py-1.5 pr-3 border-t border-row-separator text-sm text-text-primar
                                             </td>
                                             <td :class="[CELL, 'w-12 pr-0 text-right']">
                                                 <Button
+                                                    v-if="!calendar.from_hr"
                                                     variant="ghost"
                                                     size="icon"
                                                     type="button"

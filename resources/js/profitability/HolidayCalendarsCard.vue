@@ -207,6 +207,12 @@ const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
                                 <span class="block truncate text-base" :title="calendar.name">
                                     {{ calendar.name }}
                                 </span>
+                                <span
+                                    v-if="calendar.from_hr"
+                                    class="block text-xs text-text-secondary"
+                                    data-testid="profitability-calendar-from-hr">
+                                    {{ label('admin.hr.from_hr') }}
+                                </span>
                             </td>
                             <td :class="NUMBER_CELL">{{ calendar.holidays_count }}</td>
                             <td :class="NUMBER_CELL">{{ calendar.people_count }}</td>
@@ -224,6 +230,7 @@ const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
                                     <Pencil class="size-4" aria-hidden="true" />
                                 </Button>
                                 <Button
+                                    v-if="!calendar.from_hr"
                                     variant="ghost"
                                     size="icon"
                                     type="button"
