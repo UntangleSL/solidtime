@@ -541,6 +541,101 @@ return [
     ],
 
     // Solo para quien ve importes (Owner/Admin, responsables de cuenta)
+    // Phase 11: the Notifications page, the reminder emails and the profile choice
+    'reminders' => [
+        'nav' => 'Avisos',
+        'title' => 'Avisos',
+        'helper' => 'Lo que te queda por hacer. Cada aviso sale de la lista cuando está hecho.',
+        'empty_title' => 'Estás al día',
+        'empty_body' => 'No tienes nada pendiente.',
+        'load_error' => 'No se pudieron cargar tus avisos. Revisa tu conexión e inténtalo de nuevo.',
+        'try_again' => 'Reintentar',
+        'items' => [
+            'missing_hours' => [
+                'title' => 'Te faltan :h de la semana pasada',
+                'detail' => 'Del :from al :to',
+                'action' => 'Cargar horas',
+            ],
+            'meetings' => [
+                'title_one' => ':n reunión sin proyecto',
+                'title_many' => ':n reuniones sin proyecto',
+                'detail' => 'Desde el :from',
+                'action' => 'Abrir calendario',
+            ],
+            'month' => [
+                'title' => ':month se cierra el :date',
+                'detail' => 'Revisa tus horas y cierra el mes.',
+                'detail_missing' => 'Te faltan :h. Después de ese día no podrás añadirlas.',
+                'action' => 'Revisar mes',
+            ],
+            'project_over' => [
+                'title' => ':project se ha pasado :h',
+                'detail' => ':sold vendidas en este periodo',
+                'action' => 'Abrir proyecto',
+            ],
+            'plan_mismatch' => [
+                'title' => ':project: las horas asignadas no cuadran con el plan',
+                'detail' => ':assigned asignadas de :planned planificadas en :month',
+                'action' => 'Asignar horas',
+            ],
+            'unplanned' => [
+                'title' => ':project no tiene horas planificadas en :month',
+                'detail' => ':h ya cargadas este mes',
+                'action' => 'Abrir proyecto',
+            ],
+            'review' => [
+                'title' => 'La revisión de :month termina el :date',
+                'detail' => 'Después de ese día sus horas no se pueden mover entre proyectos.',
+                'action' => 'Abrir proyectos',
+            ],
+            'contract_ends' => [
+                'title' => 'El contrato de :project termina el :date',
+                'detail' => 'Renuévalo o deja que termine.',
+                'action' => 'Abrir proyecto',
+            ],
+            'people' => [
+                'title_one' => ':n persona sin jornada',
+                'title_many' => ':n personas sin jornada',
+                'detail' => 'No se pueden calcular sus horas pendientes.',
+                'action' => 'Abrir ajustes',
+            ],
+            'managers' => [
+                'title_one' => ':n proyecto sin responsable',
+                'title_many' => ':n proyectos sin responsable',
+                'detail' => 'Nadie planifica ni revisa sus horas.',
+                'action' => 'Abrir ajustes',
+            ],
+            'hr' => [
+                'title' => 'No se puede leer la app de RRHH',
+                'detail' => 'No están llegando ausencias nuevas ni cambios de jornada.',
+                'action' => 'Abrir ajustes',
+            ],
+        ],
+        'mail' => [
+            'weekly' => [
+                'title_one' => 'Tienes :n cosa pendiente',
+                'title_many' => 'Tienes :n cosas pendientes',
+            ],
+            'closing_line' => 'Añade las horas que te faltan antes de que se cierre el mes.',
+            'test_line' => 'Esto es una prueba de los emails de recordatorio. No tienes nada pendiente.',
+            'button' => 'Abrir mis avisos',
+            'more' => 'Y :n más.',
+            'choose' => 'Elige en tu perfil qué emails recibes:',
+        ],
+        'emails' => [
+            'title' => 'Emails de recordatorio',
+            'description' => 'Elige qué recordatorios recibes también por email. En Avisos los ves siempre.',
+            'off' => 'Estos emails todavía no se envían.',
+            'weekly' => 'Resumen del lunes',
+            'weekly_help' => 'Un email con lo que tienes pendiente. Si no hay nada, no se envía.',
+            'closing' => 'El mes está a punto de cerrarse',
+            'closing_help' => 'Dos días antes del cierre, solo si te faltan horas.',
+            'saved' => 'Guardado.',
+            'save' => 'Guardar',
+            'save_error' => 'No se pudieron guardar los cambios. Inténtalo de nuevo.',
+        ],
+    ],
+
     'money' => [
         'kpi' => [
             'amount_sold' => 'Importe vendido',
@@ -805,6 +900,20 @@ return [
                 'empty' => 'La aplicación de RR. HH. no envió personas.',
                 'conflict' => 'Alguien estaba cambiando los mismos datos. Prueba otra vez.',
             ],
+        ],
+
+        'reminders' => [
+            'title' => 'Emails de recordatorio',
+            'helper' => 'Todos ven siempre sus recordatorios en Avisos. Estos emails son un extra: un resumen el lunes a las 9:00 y un aviso dos días antes de que se cierre un mes a quien le falten horas. Cada persona puede quitarlos en su perfil.',
+            'is_off' => 'Los emails están desactivados. Nadie los recibe.',
+            'is_on' => 'Los emails están activados desde el :date.',
+            'test' => 'Enviarme una prueba',
+            'turn_on' => 'Activar para todos',
+            'turn_off' => 'Desactivar',
+            'test_sent' => 'Prueba enviada a :email.',
+            'test_failed' => 'No se ha podido enviar el email. Revisa la configuración de correo del servidor.',
+            'turned_on' => 'Emails de recordatorio activados.',
+            'turned_off' => 'Emails de recordatorio desactivados.',
         ],
 
         'closing' => [

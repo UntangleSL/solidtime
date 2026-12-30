@@ -153,6 +153,14 @@ Defined 2026-12-29 (Phase 10, owner).
 - [ ] **HRIS-02**: A change or cancellation in the HR app reaches solidtime without manual work, and an outage of the HR app never deletes data already received
 - [ ] **HRIS-03**: Owner/Admin see which people could not be matched between the HR app and solidtime
 
+### Reminders (Phase 11, owner decisions 2026-12-29 and 2026-12-30)
+
+- [ ] **REMI-01**: A "Notifications" area in the app shows each person their pending items, according to their role and permissions; each one opens the place where it is solved
+- [ ] **REMI-02**: A pending item leaves the list by itself when it is solved
+- [ ] **REMI-03**: Each kind of reminder is in-app only, or in-app and email; email is kept for the few that matter and grouped in one message
+- [ ] **REMI-04**: Each person chooses in their profile which reminder emails they receive; the in-app notifications stay
+- [ ] **REMI-05**: Employees are reminded of hours to log, meetings to confirm and the month to close; project managers of plan and assignment gaps; Owner/Admin of missing configuration
+
 ## v2 Requirements
 
 ### Productivity
@@ -170,14 +178,6 @@ Defined 2026-12-29 (Phase 10, owner).
 
 ### People data from the HR app (draft, owner request 2026-12-29, not discussed yet)
 
-
-### Reminders (draft, owner decisions 2026-12-29)
-
-- **REMI-01**: A "Notifications" area in the app shows each person their pending items, according to their role and permissions; each one opens the place where it is solved
-- **REMI-02**: A pending item leaves the list by itself when it is solved
-- **REMI-03**: Each kind of reminder is in-app only, or in-app and email; email is kept for the few that matter and grouped in one message
-- **REMI-04**: Each person chooses in their profile which reminder emails they receive; the in-app notifications stay
-- **REMI-05**: Employees are reminded of hours to log, meetings to confirm and the month to close; project managers of plan and assignment gaps; Owner/Admin of missing configuration
 
 ### Teams and roles (deferred, owner decision 2026-12-30)
 
@@ -285,12 +285,17 @@ Defined 2026-12-29 (Phase 10, owner).
 | HRIS-01 | Phase 10 | Pending |
 | HRIS-02 | Phase 10 | Pending |
 | HRIS-03 | Phase 10 | Pending |
+| REMI-01 | Phase 11 | Pending |
+| REMI-02 | Phase 11 | Pending |
+| REMI-03 | Phase 11 | Pending |
+| REMI-04 | Phase 11 | Pending |
+| REMI-05 | Phase 11 | Pending |
 
 **Coverage:**
-- v1 requirements: 81 total
-- Mapped to phases: 81
+- v1 requirements: 86 total
+- Mapped to phases: 86
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-10-19*
-*Last updated: 2026-12-29 (Phase 10 defined: USER-01..03, FLEX-01..03; HRIS-01..03 moved in from v2 when the HR app published its API; drafts REMI in v2)*
+*Last updated: 2026-12-30 (REMI-01..05 moved from v2 to Phase 11; teams and director role deferred)*

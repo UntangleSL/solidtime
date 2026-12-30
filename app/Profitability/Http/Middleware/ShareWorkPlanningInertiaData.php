@@ -26,6 +26,7 @@ use Symfony\Component\HttpFoundation\Response;
  * - Every other member, on every page: `enabled` and `urls` (their own assignments, days off and months).
  * - On the Dashboard (the "My assignments" card) and on the profitability page (Owner/Admin open the
  *   days-off dialog from Settings): also `labels` with only the `my_assignments` and `days_off` groups.
+ * - On the Notifications page and the profile (Phase 11): `labels` with only the `reminders` group.
  *
  * Only flags, the member's own URLs and copy go in: never a figure, never another user's id, never a
  * money key.
@@ -38,7 +39,7 @@ use Symfony\Component\HttpFoundation\Response;
 class ShareWorkPlanningInertiaData
 {
     /**
-     * The only label groups this prop ever carries.
+     * The label groups of the Dashboard and the profitability page.
      */
     private const array LABEL_GROUPS = ['my_assignments', 'days_off'];
 
@@ -73,11 +74,17 @@ class ShareWorkPlanningInertiaData
                     'my_assignments' => $organizationUrl.'/me/assignments',
                     'days_off' => $organizationUrl.'/me/days-off',
                     'my_months' => $organizationUrl.'/me/months',
+                    'reminders' => $organizationUrl.'/me/reminders',
+                    'reminders_page' => url('notifications'),
+                    'reminder_emails' => url('profitability/me/reminder-emails'),
                 ],
+                'nav' => $this->translate('profitability.reminders.nav', 'Notifications'),
             ];
 
             if ($request->routeIs('dashboard') || $request->routeIs('profitability')) {
-                $data['labels'] = $this->labels();
+                $data['labels'] = $this->labels(self::LABEL_GROUPS);
+            } elseif ($request->routeIs('profitability.reminders') || $request->routeIs('profile.show')) {
+                $data['labels'] = $this->labels(['reminders']);
             }
 
             return $data;
@@ -87,20 +94,21 @@ class ShareWorkPlanningInertiaData
     }
 
     /**
-     * The `my_assignments` and `days_off` groups of `profitability.*`, resolved for the current locale.
+     * The given groups of `profitability.*`, resolved for the current locale.
      * The key set comes from the English file (the Spanish mirror has the same keys, enforced by
      * ProfitabilityLangTest).
      *
+     * @param  list<string>  $names
      * @return array<string, mixed>
      */
-    private function labels(): array
+    private function labels(array $names): array
     {
         $english = trans('profitability', [], 'en');
         if (! is_array($english)) {
             return [];
         }
 
-        $groups = array_intersect_key($english, array_flip(self::LABEL_GROUPS));
+        $groups = array_intersect_key($english, array_flip($names));
 
         return $this->resolve($groups, 'profitability');
     }

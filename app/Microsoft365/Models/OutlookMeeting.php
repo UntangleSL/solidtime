@@ -6,8 +6,10 @@ namespace App\Microsoft365\Models;
 
 use App\Models\Concerns\HasUuids;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -43,6 +45,9 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read User $user
+ *
+ * @method static Builder<OutlookMeeting> notOfIgnoredSeries()
+ * @method static Builder<OutlookMeeting> notConverted()
  */
 class OutlookMeeting extends Model
 {
@@ -77,5 +82,44 @@ class OutlookMeeting extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /**
+     * Leaves out the occurrences of a series the user chose to ignore (Phase 5 D-10).
+     *
+     * @param  Builder<OutlookMeeting>  $builder
+     * @return Builder<OutlookMeeting>
+     */
+    public function scopeNotOfIgnoredSeries(Builder $builder): Builder
+    {
+        return $builder->whereNotExists(function (QueryBuilder $settings): void {
+            $settings->selectRaw('1')
+                ->from('outlook_series_settings')
+                ->whereColumn('outlook_series_settings.user_id', 'outlook_meetings.user_id')
+                ->whereColumn('outlook_series_settings.series_master_id', 'outlook_meetings.series_master_id')
+                ->whereNotNull('outlook_series_settings.ignored_at');
+        });
+    }
+
+    /**
+     * Leaves out the meetings converted into a time entry while that entry exists and still belongs to the
+     * user (Phase 4 D-04). An entry deleted anywhere drops its link (cascade); an entry moved to another
+     * user no longer hides the meeting. Only an active link hides it (Phase 6 D-03): a released link (a
+     * started meeting Outlook moved) lets the meeting show at its new slot.
+     *
+     * @param  Builder<OutlookMeeting>  $builder
+     * @return Builder<OutlookMeeting>
+     */
+    public function scopeNotConverted(Builder $builder): Builder
+    {
+        return $builder->whereNotExists(function (QueryBuilder $query): void {
+            $query->selectRaw('1')
+                ->from('outlook_meeting_links')
+                ->join('time_entries', 'time_entries.id', '=', 'outlook_meeting_links.time_entry_id')
+                ->whereColumn('outlook_meeting_links.user_id', 'outlook_meetings.user_id')
+                ->whereColumn('outlook_meeting_links.graph_id', 'outlook_meetings.graph_id')
+                ->whereColumn('time_entries.user_id', 'outlook_meeting_links.user_id')
+                ->whereNull('outlook_meeting_links.released_at');
+        });
     }
 }

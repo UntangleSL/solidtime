@@ -131,8 +131,8 @@ class ShareProfitabilityInertiaData
      * Every `profitability.*` string, resolved for the current locale. The key set comes from the English
      * file (the Spanish mirror has the same keys, enforced by ProfitabilityLangTest). The `money` group
      * is dropped unless the scope has money anywhere, the `admin` group unless it is Owner/Admin, the
-     * `assignments` and `occupancy` groups unless it may view occupancy, and the `my_assignments` and
-     * `days_off` groups always (they travel in the `workPlanning` prop).
+     * `assignments` and `occupancy` groups unless it may view occupancy, and the `my_assignments`,
+     * `days_off` and `reminders` groups always (they travel in the `workPlanning` prop).
      *
      * @return array<string, mixed>
      */
@@ -152,7 +152,7 @@ class ShareProfitabilityInertiaData
         if (! $scope->canViewOccupancy()) {
             unset($english['assignments'], $english['occupancy']);
         }
-        unset($english['my_assignments'], $english['days_off']);
+        unset($english['my_assignments'], $english['days_off'], $english['reminders']);
 
         return $this->resolve($english, 'profitability');
     }

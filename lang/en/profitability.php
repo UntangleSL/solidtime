@@ -547,6 +547,102 @@ return [
     ],
 
     // Scopes with money only (Owner/Admin, account managers)
+    // Phase 11: the Notifications page, the reminder emails and the profile choice. :h, :sold, :assigned and
+    // :planned arrive with their unit; :n is a count
+    'reminders' => [
+        'nav' => 'Notifications',
+        'title' => 'Notifications',
+        'helper' => 'What you still have to do. Each one leaves this list when it is done.',
+        'empty_title' => 'You are up to date',
+        'empty_body' => 'There is nothing pending.',
+        'load_error' => 'Couldn\'t load your notifications. Check your connection and try again.',
+        'try_again' => 'Try again',
+        'items' => [
+            'missing_hours' => [
+                'title' => ':h missing last week',
+                'detail' => ':from to :to',
+                'action' => 'Log hours',
+            ],
+            'meetings' => [
+                'title_one' => ':n meeting without a project',
+                'title_many' => ':n meetings without a project',
+                'detail' => 'Since :from',
+                'action' => 'Open calendar',
+            ],
+            'month' => [
+                'title' => ':month closes on :date',
+                'detail' => 'Check your hours and close the month.',
+                'detail_missing' => ':h missing. After that day you can\'t add them.',
+                'action' => 'Check month',
+            ],
+            'project_over' => [
+                'title' => ':project is :h over',
+                'detail' => ':sold sold for this period',
+                'action' => 'Open project',
+            ],
+            'plan_mismatch' => [
+                'title' => ':project: assigned hours don\'t match the plan',
+                'detail' => ':assigned assigned of :planned planned in :month',
+                'action' => 'Assign hours',
+            ],
+            'unplanned' => [
+                'title' => ':project has no hours planned in :month',
+                'detail' => ':h already logged this month',
+                'action' => 'Open project',
+            ],
+            'review' => [
+                'title' => 'The review of :month ends on :date',
+                'detail' => 'After that day its hours can\'t move between projects.',
+                'action' => 'Open projects',
+            ],
+            'contract_ends' => [
+                'title' => 'The contract of :project ends on :date',
+                'detail' => 'Renew it or let it end.',
+                'action' => 'Open project',
+            ],
+            'people' => [
+                'title_one' => ':n person without a working week',
+                'title_many' => ':n people without a working week',
+                'detail' => 'Their missing hours can\'t be calculated.',
+                'action' => 'Open settings',
+            ],
+            'managers' => [
+                'title_one' => ':n project without a manager',
+                'title_many' => ':n projects without a manager',
+                'detail' => 'Nobody plans or reviews their hours.',
+                'action' => 'Open settings',
+            ],
+            'hr' => [
+                'title' => 'The HR app can\'t be read',
+                'detail' => 'New absences and changes of hours are not arriving.',
+                'action' => 'Open settings',
+            ],
+        ],
+        'mail' => [
+            'weekly' => [
+                'title_one' => 'You have :n thing pending',
+                'title_many' => 'You have :n things pending',
+            ],
+            'closing_line' => 'Add your missing hours before the month closes.',
+            'test_line' => 'This is a test of the reminder emails. You have nothing pending.',
+            'button' => 'Open my notifications',
+            'more' => 'And :n more.',
+            'choose' => 'Choose which emails you get in your profile:',
+        ],
+        'emails' => [
+            'title' => 'Reminder emails',
+            'description' => 'Choose which reminders you also get by email. They always stay in Notifications.',
+            'off' => 'These emails are not being sent yet.',
+            'weekly' => 'Monday summary',
+            'weekly_help' => 'One email with what you have pending. Nothing pending, no email.',
+            'closing' => 'The month is about to close',
+            'closing_help' => 'Two days before it closes, only if you have missing hours.',
+            'saved' => 'Saved.',
+            'save' => 'Save',
+            'save_error' => 'Couldn\'t save your changes. Try again.',
+        ],
+    ],
+
     'money' => [
         'kpi' => [
             'amount_sold' => 'Amount sold',
@@ -811,6 +907,20 @@ return [
                 'empty' => 'The HR app sent no people.',
                 'conflict' => 'Someone was changing the same data. Try again.',
             ],
+        ],
+
+        'reminders' => [
+            'title' => 'Reminder emails',
+            'helper' => 'Everyone always sees their reminders in Notifications. These emails are extra: a summary on Monday at 9:00, and a notice two days before a month closes to people with missing hours. Each person can turn them off in their profile.',
+            'is_off' => 'Emails are off. Nobody gets them.',
+            'is_on' => 'Emails are on since :date.',
+            'test' => 'Send me a test',
+            'turn_on' => 'Turn on for everyone',
+            'turn_off' => 'Turn off',
+            'test_sent' => 'Test sent to :email.',
+            'test_failed' => 'The email could not be sent. Check the mail settings of the server.',
+            'turned_on' => 'Reminder emails are on.',
+            'turned_off' => 'Reminder emails are off.',
         ],
 
         'closing' => [

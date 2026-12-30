@@ -64,7 +64,12 @@ export interface WorkPlanningSharedProps {
         my_assignments?: string;
         days_off?: string;
         my_months?: string;
+        reminders?: string;
+        reminders_page?: string;
+        reminder_emails?: string;
     };
+    /** Title of the Notifications item, on every page. */
+    nav?: string;
     labels?: LabelTree;
 }
 

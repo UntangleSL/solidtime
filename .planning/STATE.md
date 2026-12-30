@@ -1,18 +1,18 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 10
-current_phase_name: People, Groups and No Minimum Hours
+current_phase: 11
+current_phase_name: Reminders
 status: executing
-stopped_at: Phase 10 deployed (sha-8f59058); owner sets HR_API_TOKEN, previews and applies
+stopped_at: Phase 11 built; owner sends the test email, then turns the emails on
 last_updated: "2026-12-01T15:45:49.924Z"
-last_activity: 2026-12-29
-last_activity_desc: Phase 10 built
+last_activity: 2026-12-30
+last_activity_desc: Phase 11 built
 state_head: af74b7b5da3175453d3a1f4b91ea296fe8024994
 progress:
-  total_phases: 12
+  total_phases: 13
   completed_phases: 11
-  total_plans: 141
-  completed_plans: 141
+  total_plans: 142
+  completed_plans: 142
   percent: 96
 ---
 
@@ -25,14 +25,14 @@ Total Phases: 5
 See: .planning/PROJECT.md (updated 2026-10-19)
 
 **Core value:** A user opens the solidtime calendar and their Outlook meetings are already there, so logging meeting time to the right project takes one click instead of re-typing it from Outlook.
-**Current focus:** Phase 10 deployed; first real read of the HR app and owner UAT of Phases 7, 8, 9, 9.1 and 10 pending
+**Current focus:** Phase 11 (reminders); first test email and owner UAT of Phases 7, 8, 9, 9.1, 10 and 11 pending
 
 ## Current Position
 
-Phase: 10 — People, Groups and No Minimum Hours
-Plan: 5 of 5 built
-Status: deployed (sha-8f59058); connection waits for the owner key, first preview and apply (owner UAT of 7, 8, 9 and 9.1 also pending)
-Last activity: 2026-12-29 — Phase 10 built
+Phase: 11 — Reminders
+Plan: 1 of 1 built
+Status: built; emails stay off until the owner tests them and turns them on
+Last activity: 2026-12-30 — Phase 11 built
 
 Progress: [██████████] 96%
 

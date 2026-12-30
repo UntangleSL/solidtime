@@ -36,6 +36,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 9: People Assignment & Occupancy** - People assigned to projects with planned hours per month, occupancy, holiday calendars and days off; employees see their assignment
 - [x] **Phase 9.1: Way of Working (Plan vs Actual)** (INSERTED) - People close their month, a longer project review where they can still move hours between projects, "Missing hours", and plan vs actual with pace for each role
 - [ ] **Phase 10: People, Groups and No Minimum Hours** - People, weekly hours, holidays and absences come from the HR app, with a preview before applying; interns, freelancers and externals can be planned and report without minimum hours
+- [ ] **Phase 11: Reminders** - Each person sees what they have pending in Notifications; two optional emails
 
 ## Phase Details
 
@@ -571,10 +572,26 @@ Plans:
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 10-05-PLAN.md — Ledger, owner note, deploy and the owner's first preview (USER-01..03, FLEX-01..03)
 
+### Phase 11: Reminders
+
+**Goal**: As Untangle, I want each person to see what they have pending, with at most two emails they can turn off, so that hours, plans and settings are completed on time without chasing anybody.
+**Depends on**: Phase 10
+**Requirements**: REMI-01, REMI-02, REMI-03, REMI-04, REMI-05
+**Success Criteria** (what must be TRUE):
+  1. Everybody has a Notifications page with their own pending items; each one opens the place to solve it and leaves the list by itself when solved.
+  2. Project managers, account managers and Owner/Admin also get the items of what they answer for, by assignment; people without minimum hours get none about their time.
+  3. On Monday one email sums up what is pending, and two days before a month closes one goes to people with missing hours; neither carries money or meeting titles.
+  4. Each person turns each email off in their profile; no email goes out until Owner/Admin turns them on, after a test to themselves.
+
+**Plans**: 1 plan
+
+Plans:
+- [x] 11-01-PLAN.md — Items, page, emails, choice in the profile and the switch in Settings (REMI-01..05)
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both depend only on Phase 3) → 4 → 5 and 6 (parallel, both depend only on Phase 4) → 7 → 8 → 9 → 9.1 → 10
+Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both depend only on Phase 3) → 4 → 5 and 6 (parallel, both depend only on Phase 4) → 7 → 8 → 9 → 9.1 → 10 → 11
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -591,3 +608,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
 | 9.1 Way of Working (Plan vs Actual) | 9/9 | Complete (owner UAT pending) | 2026-12-29 |
 | 10. People, Groups and No Minimum Hours | 5/5 | Deployed, owner UAT pending | - |
+| 11. Reminders | 1/1 | Built, owner UAT pending | - |

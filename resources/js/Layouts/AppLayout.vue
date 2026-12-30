@@ -60,9 +60,11 @@ import { openFeedback } from '@/utils/feedback';
 import { CommandPaletteProvider } from '@/Components/CommandPalette';
 import { useCommandPalette } from '@/utils/useCommandPalette';
 import { useProfitabilityNav } from '@/profitability/labels';
+import { useRemindersNav } from '@/profitability/remindersApi';
 
 const { openPalette } = useCommandPalette();
 const profitabilityNav = useProfitabilityNav();
+const remindersNav = useRemindersNav();
 
 defineProps({
     title: String,
@@ -198,6 +200,12 @@ const page = usePage<{
                                 :icon="HomeIcon"
                                 :href="route('dashboard')"
                                 :current="route().current('dashboard')"></NavigationSidebarItem>
+                            <NavigationSidebarItem
+                                v-if="remindersNav.visible"
+                                :title="remindersNav.title"
+                                :icon="remindersNav.icon"
+                                :current="remindersNav.current"
+                                :href="remindersNav.href"></NavigationSidebarItem>
                             <NavigationSidebarItem
                                 title="Time"
                                 :icon="ClockIcon"

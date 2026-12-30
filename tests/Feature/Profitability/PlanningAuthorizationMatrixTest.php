@@ -26,6 +26,8 @@ use App\Profitability\Http\Controllers\OccupancyViewController;
 use App\Profitability\Http\Controllers\PersonAllocationsController;
 use App\Profitability\Http\Controllers\ProjectAllocationsController;
 use App\Profitability\Http\Controllers\ProjectMonthReviewController;
+use App\Profitability\Http\Controllers\RemindersController;
+use App\Profitability\Http\Controllers\ReminderSettingsController;
 use App\Profitability\Models\CalendarHoliday;
 use App\Profitability\Models\ClientAccountManager;
 use App\Profitability\Models\ClosingSetting;
@@ -42,7 +44,9 @@ use App\Profitability\Periods\PeriodMaterializer;
 use App\Profitability\ProfitabilityServiceProvider;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -78,6 +82,8 @@ use Tests\TestCaseWithDatabase;
 #[CoversClass(ClosingSettingsController::class)]
 #[CoversClass(ProjectMonthReviewController::class)]
 #[CoversClass(HrSyncController::class)]
+#[CoversClass(RemindersController::class)]
+#[CoversClass(ReminderSettingsController::class)]
 #[UsesClass(ProfitabilityAccess::class)]
 #[UsesClass(AccessScope::class)]
 #[UsesClass(HolidayCalendar::class)]
@@ -134,6 +140,9 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         'foreign_owner' => 404,
     ];
 
+    /** The caller's own choice of emails: it belongs to the user, not to an organization (Phase 11). */
+    private const array EVERYONE = [...self::EVERY_MEMBER, 'foreign_owner' => 'ok'];
+
     /** The names of the callers: none of them except the employee's own may reach the employee. */
     private const array NAMES = [
         'owner' => 'Ottilie Ownerfield',
@@ -152,9 +161,9 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     private const string PROJECT_B = 'Quokka Rebrand';
 
     /**
-     * Every route of the twelve planning controllers (35 routes; the per-person allocations of the
+     * Every route of the fourteen planning controllers (41 routes; the per-person allocations of the
      * Occupancy panel joined on 2026-12-03, the caller's own months, "Move hours", the month closing
-     * settings and the month review of a project with Phase 9.1, the HR app with Phase 10): method, route parameters (route parameter => fixture
+     * settings and the month review of a project with Phase 9.1, the HR app with Phase 10, the reminders with Phase 11): method, route parameters (route parameter => fixture
      * key; `{memberId}`, never `{member}`), body (a key of validBody() or null) and the expected status
      * per scope ('ok' is the route's `success` status). A new Phase 9 route must get a row here
      * (test_every_planning_route_is_in_the_matrix). Never weaken an expectation to make it pass: a
@@ -196,6 +205,48 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
             'body' => 'closing',
             'success' => 204,
             'expect' => self::FULL_ONLY,
+        ],
+        'profitability.settings.reminders' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::FULL_ONLY,
+        ],
+        'profitability.settings.reminders.update' => [
+            'method' => 'PUT',
+            'params' => ['organization' => 'organization'],
+            'body' => 'reminders',
+            'success' => 200,
+            'expect' => self::FULL_ONLY,
+        ],
+        'profitability.settings.reminders.test' => [
+            'method' => 'POST',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::FULL_ONLY,
+        ],
+        'profitability.me.reminders' => [
+            'method' => 'GET',
+            'params' => ['organization' => 'organization'],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::EVERY_MEMBER,
+        ],
+        'profitability.me.reminder_emails' => [
+            'method' => 'GET',
+            'params' => [],
+            'body' => null,
+            'success' => 200,
+            'expect' => self::EVERYONE,
+        ],
+        'profitability.me.reminder_emails.update' => [
+            'method' => 'PUT',
+            'params' => [],
+            'body' => 'reminder_emails',
+            'success' => 200,
+            'expect' => self::EVERYONE,
         ],
         'profitability.settings.calendars' => [
             'method' => 'GET',
@@ -420,6 +471,9 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         parent::setUp();
         // 2027-03-10 11:00 in Europe/Madrid, a Wednesday: March 2027 is the current month
         Carbon::setTestNow('2027-03-10 10:00:00');
+        // The reminder test route really sends: a delivering mailer, faked
+        Mail::fake();
+        Config::set('mail.default', 'smtp');
     }
 
     protected function tearDown(): void
@@ -629,6 +683,8 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
     {
         return match ($key) {
             // January 2027 is final on the fixture's day, so it is the only first month a save accepts
+            'reminders' => ['enabled' => true],
+            'reminder_emails' => ['weekly' => false, 'closing' => true],
             'closing' => ['close_days' => 7, 'review_days' => 23, 'first_month' => '2027-01'],
             'calendar_new' => ['name' => 'Barcelona'],
             'calendar_rename' => ['name' => 'Madrid capital'],
@@ -761,7 +817,7 @@ class PlanningAuthorizationMatrixTest extends TestCaseWithDatabase
         // Assert: a new route of a Phase 9 controller breaks this equality until it gets a MATRIX row; a
         // route of any other profitability controller breaks AuthorizationMatrixTest's canary instead
         $this->assertSame($expected, $names, 'A new Phase 9 route needs a MATRIX row with its status for every scope');
-        $this->assertCount(35, $names);
+        $this->assertCount(41, $names);
         foreach (AuthorizationMatrixTest::PLANNING_CONTROLLERS as $controller) {
             $this->assertArrayHasKey($controller, $served, $controller.' serves no route');
         }

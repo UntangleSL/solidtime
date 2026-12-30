@@ -14,6 +14,7 @@ import NotificationSettingsForm from '@/Pages/Profile/Partials/NotificationSetti
 import { useUserQuery } from '@/utils/useUserQuery';
 import { computed } from 'vue';
 import MicrosoftConnectionForm from '@/m365/components/MicrosoftConnectionForm.vue';
+import ReminderEmailsForm from '@/profitability/ReminderEmailsForm.vue';
 
 defineProps<{
     confirmsTwoFactorAuthentication: boolean;
@@ -49,6 +50,8 @@ const confirmsWithPassword = computed(() => user.value?.confirms_with_password ?
 
                     <SectionBorder />
                 </div>
+
+                <ReminderEmailsForm />
 
                 <template v-if="confirmsWithPassword">
                     <div>

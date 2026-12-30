@@ -658,3 +658,21 @@ No core file is edited. Everything sits in paths that belong to the fork; `confi
 | Seam | What it depends on | If upstream changes it |
 | --- | --- | --- |
 | `app/Microsoft365/Auth/MicrosoftUserProvisioner.php`, used by the HR sync | `MemberService::addMember` returns the member, and turns a placeholder with the same address into it. | People from the HR app are created without a member, or twice. `HrSyncTest` covers it in CI. |
+
+## Phase 11: reminders
+
+Two core files get one small fork seam each. Everything else sits in paths that belong to the fork.
+
+| Path | Phase 11 content | On a merge |
+| --- | --- | --- |
+| `resources/js/Layouts/AppLayout.vue` | One import (`useRemindersNav` from `@/profitability/remindersApi`), `const remindersNav = useRemindersNav();` and one `NavigationSidebarItem v-if="remindersNav.visible"` after "Dashboard". | Keep upstream and add the three pieces again. |
+| `resources/js/Pages/Profile/Show.vue` | One import (`ReminderEmailsForm` from `@/profitability/ReminderEmailsForm.vue`) and `<ReminderEmailsForm />` after the block of `NotificationSettingsForm`. It draws its own `SectionBorder`. | Keep upstream and add both again. |
+| `app/Profitability/` | `Reminders/` (the items), `Mail/ReminderMail.php`, `Jobs/SendReminderEmail.php`, the `profitability:send-reminders` command, two controllers, `routes/reminders.php` and the `reminder_*` tables. | Fork path. |
+| `app/Microsoft365/Models/OutlookMeeting.php` | The scopes `notOfIgnoredSeries` and `notConverted`, shared by the calendar and the reminders. | Fork path. |
+| `resources/views/emails/profitability-reminder.blade.php` | The email. | New file. |
+| `resources/js/Pages/Reminders.vue` | The Inertia page entry of `/notifications`. | New file. |
+| `resources/js/profitability/` | The Notifications page, the profile section and the Settings card. | Fork path. |
+| `lang/en/profitability.php` and `lang/es/profitability.php` | The `reminders` and `admin.reminders` groups. | Fork path. |
+| `e2e/profitability-reminders.spec.ts` | Browser proof of the page and the profile choice. | New file. |
+
+If upstream adds its own `/notifications` page, the fork route of `app/Profitability/routes/reminders.php` has to move.

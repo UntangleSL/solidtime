@@ -189,7 +189,7 @@ class SharedPropTest extends TestCaseWithDatabase
         // The full tree mirrors the English file key by key, minus the employee groups of workPlanning
         $english = trans('profitability', [], 'en');
         $this->assertIsArray($english);
-        unset($english['my_assignments'], $english['days_off']);
+        unset($english['my_assignments'], $english['days_off'], $english['reminders']);
         $this->assertSame(array_keys($english), array_keys($labels));
     }
 
@@ -258,12 +258,15 @@ class SharedPropTest extends TestCaseWithDatabase
 
         // Assert
         $organizationUrl = url('profitability/organizations/'.$data->organization->getKey());
-        $this->assertSame(['enabled', 'urls', 'labels'], array_keys($workPlanning));
+        $this->assertSame(['enabled', 'urls', 'nav', 'labels'], array_keys($workPlanning));
         $this->assertTrue($workPlanning['enabled']);
         $this->assertSame([
             'my_assignments' => $organizationUrl.'/me/assignments',
             'days_off' => $organizationUrl.'/me/days-off',
             'my_months' => $organizationUrl.'/me/months',
+            'reminders' => $organizationUrl.'/me/reminders',
+            'reminders_page' => url('notifications'),
+            'reminder_emails' => url('profitability/me/reminder-emails'),
         ], $workPlanning['urls']);
         $labels = $workPlanning['labels'];
         $this->assertIsArray($labels);
@@ -396,8 +399,27 @@ class SharedPropTest extends TestCaseWithDatabase
                 'my_assignments' => $organizationUrl.'/me/assignments',
                 'days_off' => $organizationUrl.'/me/days-off',
                 'my_months' => $organizationUrl.'/me/months',
+                'reminders' => $organizationUrl.'/me/reminders',
+                'reminders_page' => url('notifications'),
+                'reminder_emails' => url('profitability/me/reminder-emails'),
             ],
+            'nav' => 'Notifications',
         ], $prop);
+    }
+
+    public function test_the_notifications_page_and_the_profile_get_only_the_reminder_labels(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        $this->actAs($data->user);
+
+        foreach (['profitability.reminders', 'profile.show'] as $page) {
+            // Act
+            $prop = $this->workPlanningProp($this->get(route($page, [], false)));
+
+            // Assert
+            $this->assertSame(['reminders'], array_keys($prop['labels']), $page);
+        }
     }
 
     public function test_no_money_key_in_work_planning(): void

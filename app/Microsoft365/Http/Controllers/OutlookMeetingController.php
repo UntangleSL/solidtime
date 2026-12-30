@@ -83,26 +83,9 @@ class OutlookMeetingController extends Controller
             ->whereNull('gone_at')
             // Occurrences of a series the user ignored leave the calendar (Phase 5 D-10); like dismissed
             // ones they only come back when asked for (include_dismissed)
-            ->when(! $request->includeDismissed(), fn (Builder $query): Builder => $query->whereNotExists(function (QueryBuilder $settings): void {
-                $settings->selectRaw('1')
-                    ->from('outlook_series_settings')
-                    ->whereColumn('outlook_series_settings.user_id', 'outlook_meetings.user_id')
-                    ->whereColumn('outlook_series_settings.series_master_id', 'outlook_meetings.series_master_id')
-                    ->whereNotNull('outlook_series_settings.ignored_at');
-            }))
-            // Converted meetings leave the suggestions while their entry exists and still belongs to the
-            // user (Phase 4 D-04). An entry deleted anywhere drops its link (cascade); an entry moved to
-            // another user no longer hides the meeting. Only an active link hides it (Phase 6 D-03): a
-            // released link (a started meeting Outlook moved) lets the meeting show at its new slot.
-            ->whereNotExists(function (QueryBuilder $query): void {
-                $query->selectRaw('1')
-                    ->from('outlook_meeting_links')
-                    ->join('time_entries', 'time_entries.id', '=', 'outlook_meeting_links.time_entry_id')
-                    ->whereColumn('outlook_meeting_links.user_id', 'outlook_meetings.user_id')
-                    ->whereColumn('outlook_meeting_links.graph_id', 'outlook_meetings.graph_id')
-                    ->whereColumn('time_entries.user_id', 'outlook_meeting_links.user_id')
-                    ->whereNull('outlook_meeting_links.released_at');
-            })
+            ->when(! $request->includeDismissed(), fn (Builder $query): Builder => $query->notOfIgnoredSeries())
+            // Converted meetings leave the suggestions while their entry exists (see the scope)
+            ->notConverted()
             ->orderBy('starts_at')
             ->orderBy('ends_at')
             ->orderBy('graph_id')
