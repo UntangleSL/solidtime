@@ -142,7 +142,9 @@ class PersonalReminders
     {
         $items = [];
         foreach ($this->months->overview($organization, $member)['data']['ended'] as $row) {
-            if ($row['state'] === MonthState::Open->value && ! $row['no_minimum']) {
+            // Nothing expected and nothing logged: the person was not here yet
+            $isEmpty = ($row['available_seconds'] ?? 0) === 0 && $row['logged_seconds'] === 0;
+            if ($row['state'] === MonthState::Open->value && ! $row['no_minimum'] && ! $isEmpty) {
                 $items[] = $this->month($row['month'], $row['closes_on'], $row['missing_seconds'] ?? 0);
             }
         }

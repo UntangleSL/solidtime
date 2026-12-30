@@ -667,7 +667,7 @@ Two core files get one small fork seam each. Everything else sits in paths that 
 | --- | --- | --- |
 | `resources/js/Layouts/AppLayout.vue` | One import (`useRemindersNav` from `@/profitability/remindersApi`), `const remindersNav = useRemindersNav();` and one `NavigationSidebarItem v-if="remindersNav.visible"` after "Dashboard". | Keep upstream and add the three pieces again. |
 | `resources/js/Pages/Profile/Show.vue` | One import (`ReminderEmailsForm` from `@/profitability/ReminderEmailsForm.vue`) and `<ReminderEmailsForm />` after the block of `NotificationSettingsForm`. It draws its own `SectionBorder`. | Keep upstream and add both again. |
-| `app/Profitability/` | `Reminders/` (the items), `Mail/ReminderMail.php`, `Jobs/SendReminderEmail.php`, the `profitability:send-reminders` command, two controllers, `routes/reminders.php` and the `reminder_*` tables. | Fork path. |
+| `app/Profitability/` | The items (Reminders folder), the email, its queued job, the `profitability:send-reminders` command, two controllers, `app/Profitability/routes/reminders.php` and the `reminder_*` tables. | Fork path. |
 | `app/Microsoft365/Models/OutlookMeeting.php` | The scopes `notOfIgnoredSeries` and `notConverted`, shared by the calendar and the reminders. | Fork path. |
 | `resources/views/emails/profitability-reminder.blade.php` | The email. | New file. |
 | `resources/js/Pages/Reminders.vue` | The Inertia page entry of `/notifications`. | New file. |

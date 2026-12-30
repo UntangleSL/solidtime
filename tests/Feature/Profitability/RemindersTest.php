@@ -207,6 +207,8 @@ class RemindersTest extends TestCaseWithDatabase
         $this->assertSame(['month'], $this->kinds($items));
         $this->assertSame('Feb 2027 closes on 7 Mar 2027', $items[0]['title']);
         $this->assertSame('Check your hours and close the month.', $items[0]['detail']);
+        // Nobody expected hours of the Owner in February and they logged none
+        $this->assertNotContains('month', $this->kinds($this->remindersOf($team->owner, $team->organization)));
 
         $this->closeMonth($team->member, '2027-02-01');
         $this->assertSame([], $this->remindersOf($team->user, $team->organization));
