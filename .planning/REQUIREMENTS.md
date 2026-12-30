@@ -179,6 +179,11 @@ Defined 2026-12-29 (Phase 10, owner).
 - **REMI-04**: Each person chooses in their profile which reminder emails they receive; the in-app notifications stay
 - **REMI-05**: Employees are reminded of hours to log, meetings to confirm and the month to close; project managers of plan and assignment gaps; Owner/Admin of missing configuration
 
+### Teams and roles (deferred, owner decision 2026-12-30)
+
+- **TEAM-01**: Occupancy and profitability by team; the team comes from the HR app as one value per person, not from Microsoft 365 groups. After the reminders
+- **ROLE-01**: A director role that sees the profitability of the whole company without administering the tool; when needed. Until then: everybody Employee plus project/account manager assignments, Admin only for who administers the tool
+
 ## Out of Scope
 
 | Feature | Reason |
