@@ -661,7 +661,7 @@ No core file is edited. Everything sits in paths that belong to the fork; `confi
 
 ## Phase 11: reminders
 
-Two core files get one small fork seam each. Everything else sits in paths that belong to the fork.
+Two core pages get one small fork seam each, and all emails of the app carry the Untangle brand. Everything else sits in paths that belong to the fork.
 
 | Path | Phase 11 content | On a merge |
 | --- | --- | --- |
@@ -670,6 +670,13 @@ Two core files get one small fork seam each. Everything else sits in paths that 
 | `app/Profitability/` | The items (Reminders folder), the email, its queued job, the `profitability:send-reminders` command, two controllers, `app/Profitability/routes/reminders.php` and the `reminder_*` tables. | Fork path. |
 | `app/Microsoft365/Models/OutlookMeeting.php` | The scopes `notOfIgnoredSeries` and `notConverted`, shared by the calendar and the reminders. | Fork path. |
 | `resources/views/emails/profitability-reminder.blade.php` | The email. | New file. |
+| `config/mail.php` | `markdown.theme` is `untangle` instead of `default`. | Keep upstream and set the theme again. |
+| `resources/views/vendor/mail/html/header.blade.php` | The Untangle logo on a dark bar, instead of the app name or the solidtime logo. | Keep the fork version. |
+| `resources/views/vendor/mail/html/layout.blade.php` | The title, and `.header-bar` in the phone styles. | Keep upstream and add both again. |
+| `resources/views/vendor/mail/html/message.blade.php` and `resources/views/vendor/mail/text/message.blade.php` | "Untangle" in the header and the footer, instead of the app name. | Keep upstream and change the name again. |
+| `resources/views/vendor/mail/html/themes/untangle.css` | The email colours and type of the brand. `default.css` stays as upstream has it. | New file. |
+| `public/images/untangle-mail-logo.png` | The logo of the emails, with its dark background baked in so dark mode cannot hide it. | New file. |
+| `lang/en.json` | Rewords the three upstream email lines that name solidtime. | New file. The keys must match the texts in `resources/views/emails/`. |
 | `resources/js/Pages/Reminders.vue` | The Inertia page entry of `/notifications`. | New file. |
 | `resources/js/profitability/` | The Notifications page, the profile section and the Settings card. | Fork path. |
 | `lang/en/profitability.php` and `lang/es/profitability.php` | The `reminders` and `admin.reminders` groups. | Fork path. |

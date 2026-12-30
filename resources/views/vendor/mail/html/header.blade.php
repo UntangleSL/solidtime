@@ -1,12 +1,14 @@
 @props(['url'])
 <tr>
 <td class="header">
-<a href="{{ $url }}" style="display: inline-block;">
-@if(trim($slot) === 'solidtime')
-<img src="{{ asset('images/solidtime-logo.png') }}" srcset="{{ asset('images/solidtime-logo.svg') }}" class="logo" alt="solidtime Logo">
-@else
-{{ $slot }}
-@endif
+<table class="header-bar" align="center" width="570" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td class="header-cell">
+<a href="{{ $url }}">
+<img src="{{ asset('images/untangle-mail-logo.png') }}" width="140" height="30" class="logo" alt="untangle">
 </a>
+</td>
+</tr>
+</table>
 </td>
 </tr>

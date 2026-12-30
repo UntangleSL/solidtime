@@ -70,8 +70,8 @@ services:
       MAIL_MAILER: smtp
       MAIL_HOST: smtp-relay
       MAIL_PORT: 587
-      MAIL_FROM_ADDRESS: solidtime@untangle.es
-      MAIL_FROM_NAME: Solidtime
+      MAIL_FROM_ADDRESS: time@untangle.es
+      MAIL_FROM_NAME: Untangle
       QUEUE_CONNECTION: database
       FILESYSTEM_DISK: local
       PUBLIC_FILESYSTEM_DISK: public
@@ -135,8 +135,8 @@ services:
       MAIL_MAILER: smtp
       MAIL_HOST: smtp-relay
       MAIL_PORT: 587
-      MAIL_FROM_ADDRESS: solidtime@untangle.es
-      MAIL_FROM_NAME: Solidtime
+      MAIL_FROM_ADDRESS: time@untangle.es
+      MAIL_FROM_NAME: Untangle
       QUEUE_CONNECTION: database
       FILESYSTEM_DISK: local
       PUBLIC_FILESYSTEM_DISK: public
@@ -199,8 +199,8 @@ services:
       MAIL_MAILER: smtp
       MAIL_HOST: smtp-relay
       MAIL_PORT: 587
-      MAIL_FROM_ADDRESS: solidtime@untangle.es
-      MAIL_FROM_NAME: Solidtime
+      MAIL_FROM_ADDRESS: time@untangle.es
+      MAIL_FROM_NAME: Untangle
       QUEUE_CONNECTION: database
       FILESYSTEM_DISK: local
       PUBLIC_FILESYSTEM_DISK: public

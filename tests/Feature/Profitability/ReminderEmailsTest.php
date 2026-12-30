@@ -237,5 +237,8 @@ class ReminderEmailsTest extends TestCaseWithDatabase
         $this->assertStringContainsString('And 2 more.', $html);
         $this->assertStringContainsString(url('notifications'), $html);
         $this->assertStringContainsString(route('profile.show'), $html);
+        $this->assertStringContainsString('images/untangle-mail-logo.png', $html);
+        $this->assertFileExists(public_path('images/untangle-mail-logo.png'));
+        $this->assertStringNotContainsStringIgnoringCase('solidtime logo', $html);
     }
 }
