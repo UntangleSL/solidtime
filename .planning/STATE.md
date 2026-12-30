@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 current_phase: 11
 current_phase_name: Reminders
 status: executing
-stopped_at: Phase 11 deployed (sha-271df22); owner sends the test email, then turns the emails on
+stopped_at: Phase 11 deployed (sha-354e5c0); owner sends the test email, then turns the emails on
 last_updated: "2026-12-01T15:45:49.924Z"
 last_activity: 2026-12-30
 last_activity_desc: Phase 11 built
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-10-19)
 
 Phase: 11 — Reminders
 Plan: 1 of 1 built
-Status: deployed (sha-271df22); emails stay off until the owner tests them and turns them on
+Status: deployed (sha-354e5c0); emails stay off until the owner tests them and turns them on
 Last activity: 2026-12-30 — Phase 11 built
 
 Progress: [██████████] 96%
