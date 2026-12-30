@@ -608,4 +608,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 3.1 and 3.2 (parallel, both d
 | 9. People Assignment & Occupancy | 18/18 | Complete (owner UAT pending) | 2026-12-01 |
 | 9.1 Way of Working (Plan vs Actual) | 9/9 | Complete (owner UAT pending) | 2026-12-29 |
 | 10. People, Groups and No Minimum Hours | 5/5 | Deployed, owner UAT pending | - |
-| 11. Reminders | 1/1 | Built, owner UAT pending | - |
+| 11. Reminders | 1/1 | Deployed, owner UAT pending | - |
